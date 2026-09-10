@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Bold Browser</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="tabstrip"></div>
+  <div id="toolbar">
+    <button id="btnBack" class="nav-btn" title="Back">&larr;</button>
+    <button id="btnForward" class="nav-btn" title="Forward">&rarr;</button>
+    <button id="btnReload" class="nav-btn" title="Reload / Stop">&#8635;</button>
+    <input id="addressBar" type="text" placeholder="Search or enter address" />
+    <button id="btnShields" class="nav-btn" title="Privacy / Ad blocking">&#128737;</button>
+    <button id="btnSettings" class="nav-btn" title="Settings">&#9881;</button>
+    <button id="btnNewTab" class="nav-btn" title="New tab (Ctrl+T)">+</button>
+    <button id="btnNewIncognito" class="nav-btn" title="New private window">&#9673;</button>
+  </div>
+  <div id="shieldsPanel" class="panel hidden">
+    <h3>Shields</h3>
+    <div id="shieldsHost"></div>
+    <label><input type="checkbox" id="chkSiteEnabled" /> Ad/tracker blocking on this site</label>
+    <p id="shieldsStats"></p>
+    <button id="btnUpdateLists">Update filter lists</button>
+    <p id="shieldsUpdateStatus"></p>
+  </div>
+  <div id="permissionPanel" class="panel hidden">
+    <h3>Permission request</h3>
+    <p id="permissionText"></p>
+    <label><input type="checkbox" id="permissionRemember" /> Remember this decision</label>
+    <div class="button-row">
+      <button id="btnPermissionAllow">Allow</button>
+      <button id="btnPermissionBlock">Block</button>
+    </div>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

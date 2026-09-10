@@ -1,0 +1,10 @@
+! Bold Browser — bundled starter cosmetic list
+!
+! Small, hand-written, illustrative fallback (see the network starter
+! list's README note — same rules apply: not a substitute for a real
+! maintained cosmetic list, offline fallback only).
+
+##.ad-banner
+##.advertisement
+##div[class^="ad-container"]
+##ins.adsbygoogle

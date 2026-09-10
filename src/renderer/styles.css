@@ -1,0 +1,91 @@
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  background: #f2f2f4;
+  overflow: hidden;
+  user-select: none;
+}
+
+#tabstrip {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  background: #dfe1e6;
+  padding: 4px 6px 0 6px;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  min-width: 100px;
+  padding: 6px 10px;
+  border-radius: 8px 8px 0 0;
+  background: #eceef2;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tab.active { background: #ffffff; }
+.tab .title { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.tab .close-btn { opacity: 0.6; padding: 0 2px; }
+.tab .close-btn:hover { opacity: 1; }
+.tab.loading .title::before { content: "⏳ "; }
+.tab.private { border-bottom: 2px solid #6b46c1; }
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: #ffffff;
+  border-bottom: 1px solid #d8dae0;
+  height: 42px;
+}
+
+.nav-btn {
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.nav-btn:hover { background: #eceef2; }
+.nav-btn:disabled { opacity: 0.35; cursor: default; }
+
+#addressBar {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 16px;
+  border: 1px solid #d8dae0;
+  font-size: 13px;
+  outline: none;
+}
+#addressBar:focus { border-color: #6b46c1; }
+
+.panel {
+  position: absolute;
+  top: 78px;
+  right: 8px;
+  width: 260px;
+  background: #ffffff;
+  border: 1px solid #d8dae0;
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 6px 16px rgba(0,0,0,0.12);
+  z-index: 10;
+}
+.panel.hidden { display: none; }
+.panel h3 { margin: 0 0 8px 0; font-size: 14px; }
+.panel label { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.panel button { margin-top: 6px; }
+#shieldsHost { font-weight: 600; word-break: break-all; }
+.button-row { display: flex; gap: 8px; }
+.button-row button { flex: 1; margin-top: 4px; }
+#permissionText { font-size: 13px; }

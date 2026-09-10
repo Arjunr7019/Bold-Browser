@@ -1,0 +1,19 @@
+! Bold Browser — bundled starter list
+!
+! This is a small, hand-written, illustrative starter list used ONLY as an
+! offline fallback before the first real filter-list download succeeds
+! (see FilterListManager.loadBundledStarterText). It is intentionally tiny
+! and NOT a substitute for a real maintained list.
+!
+! Before shipping any build, replace/supplement this with a properly
+! licensed, maintained filter list (e.g. via FilterListManager.updateList
+! pointed at a real list URL) and record its source + license in
+! THIRD_PARTY_NOTICES.txt. Do not distribute this starter list as if it
+! were a complete or maintained blocklist.
+
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adnxs.com^
+||scorecardresearch.com^
+||adservice.google.com^$third-party

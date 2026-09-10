@@ -1,0 +1,101 @@
+'use strict';
+
+const nav = document.getElementById('sectionNav');
+const sections = document.querySelectorAll('.settings-section');
+
+nav.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-section]');
+  if (!btn) return;
+  nav.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+  sections.forEach((s) => s.classList.toggle('hidden', s.id !== btn.dataset.section));
+});
+
+const fields = {
+  homepage: document.getElementById('homepage'),
+  startupBehavior: document.getElementById('startupBehavior'),
+  theme: document.getElementById('theme'),
+  searchEngineUrl: document.getElementById('searchEngineUrl'),
+  thirdPartyCookiesBlocked: document.getElementById('thirdPartyCookiesBlocked'),
+  javascriptEnabled: document.getElementById('javascriptEnabled'),
+  httpsUpgrade: document.getElementById('httpsUpgrade'),
+  adBlockEnabled: document.getElementById('adBlockEnabled'),
+  cosmeticFilteringEnabled: document.getElementById('cosmeticFilteringEnabled'),
+  downloadLocation: document.getElementById('downloadLocation'),
+  askWhereToSaveDownloads: document.getElementById('askWhereToSaveDownloads'),
+  hardwareAcceleration: document.getElementById('hardwareAcceleration'),
+};
+
+async function loadSettings() {
+  const settings = await window.boldInternal.getSettings();
+  for (const [key, el] of Object.entries(fields)) {
+    if (!(key in settings)) continue;
+    if (el.type === 'checkbox') el.checked = Boolean(settings[key]);
+    else el.value = settings[key];
+  }
+}
+
+for (const [key, el] of Object.entries(fields)) {
+  const eventName = el.type === 'checkbox' ? 'change' : 'blur';
+  el.addEventListener(eventName, () => {
+    const value = el.type === 'checkbox' ? el.checked : el.value;
+    window.boldInternal.setSetting(key, value);
+  });
+}
+
+document.getElementById('btnUpdateLists').addEventListener('click', async () => {
+  const statusEl = document.getElementById('updateStatus');
+  statusEl.textContent = 'Updating...';
+  const result = await window.boldInternal.updateFilterLists();
+  statusEl.textContent = result.ok ? 'Filter lists updated.' : `Update failed: ${result.error || 'unknown error'}`;
+});
+
+document.getElementById('btnClearData').addEventListener('click', async () => {
+  const statusEl = document.getElementById('clearDataStatus');
+  statusEl.textContent = 'Clearing...';
+  const options = {
+    history: document.getElementById('clearHistoryChk').checked,
+    cache: document.getElementById('clearCacheChk').checked,
+    cookies: document.getElementById('clearCookiesChk').checked,
+  };
+  await window.boldInternal.clearBrowsingData(options);
+  statusEl.textContent = 'Done.';
+});
+
+async function loadPermissions() {
+  const tbody = document.querySelector('#permissionsTable tbody');
+  const entries = await window.boldInternal.getPermissions();
+  tbody.innerHTML = '';
+  for (const entry of entries) {
+    const tr = document.createElement('tr');
+
+    const siteTd = document.createElement('td');
+    siteTd.textContent = entry.origin;
+    const permTd = document.createElement('td');
+    permTd.textContent = entry.permission;
+    const decisionTd = document.createElement('td');
+    decisionTd.textContent = entry.decision;
+    const actionTd = document.createElement('td');
+    const removeBtn = document.createElement('button');
+    removeBtn.textContent = 'Remove';
+    removeBtn.addEventListener('click', async () => {
+      await window.boldInternal.removePermission(entry.origin, entry.permission);
+      loadPermissions();
+    });
+    actionTd.appendChild(removeBtn);
+
+    tr.append(siteTd, permTd, decisionTd, actionTd);
+    tbody.appendChild(tr);
+  }
+  if (entries.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 4;
+    td.textContent = 'No remembered permission decisions yet.';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
+loadSettings();
+loadPermissions();

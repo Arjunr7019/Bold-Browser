@@ -1,0 +1,118 @@
+'use strict';
+
+const path = require('path');
+const { session } = require('electron');
+const { JsonStore, HistoryStore, BookmarkStore, PermissionStore } = require('./store');
+
+// Defaults for every setting exposed on the Settings page (Phase 17).
+// Shared by both persistent and in-memory (incognito) profiles so the two
+// settings objects always expose the same shape.
+const DEFAULT_SETTINGS = {
+  // Ad blocking
+  adBlockEnabled: true,
+  cosmeticFilteringEnabled: true,
+  // Privacy / Security
+  httpsUpgrade: true,
+  thirdPartyCookiesBlocked: true,
+  javascriptEnabled: true,
+  // Search / General
+  searchEngineUrl: 'https://duckduckgo.com/?q=%s',
+  homepage: 'https://example.com',
+  startupBehavior: 'homepage', // 'homepage' | 'newtab' | 'continue'
+  // Appearance
+  theme: 'light',
+  // Downloads
+  downloadLocation: '', // '' = OS default (Electron app.getPath('downloads'))
+  askWhereToSaveDownloads: false,
+  // Advanced
+  hardwareAcceleration: true,
+};
+
+/**
+ * BrowserProfile wraps an Electron session partition plus the persisted
+ * stores (settings, history, bookmarks) that go with it.
+ *
+ * Normal profile: partition "persist:default" -> cookies/cache/storage on
+ * disk, plus JSON-backed history/bookmarks/settings under userData/.
+ *
+ * Incognito profile: a fresh, non-persistent partition (no "persist:"
+ * prefix) created per private window and never written to disk. Its
+ * history/bookmark stores are in-memory only and are discarded with the
+ * window — nothing here is allowed to write into the normal profile's
+ * files. That separation is enforced structurally: an incognito
+ * BrowserProfile simply never receives a userDataDir.
+ */
+class BrowserProfile {
+  constructor({ id, partition, persistent, userDataDir }) {
+    this.id = id;
+    this.persistent = persistent;
+    this.ses = session.fromPartition(partition, { cache: true });
+
+    if (persistent) {
+      this.settings = new JsonStore(path.join(userDataDir, 'settings.json'), DEFAULT_SETTINGS);
+      this.history = new HistoryStore(path.join(userDataDir, 'history.json'));
+      this.bookmarks = new BookmarkStore(path.join(userDataDir, 'bookmarks.json'));
+      this.permissions = new PermissionStore(path.join(userDataDir, 'permissions.json'));
+    } else {
+      // In-memory only, never touches disk, discarded on window close.
+      this.settings = new (class {
+        constructor() {
+          this.data = { ...DEFAULT_SETTINGS };
+        }
+        get(k, fallback) {
+          return k in this.data ? this.data[k] : fallback;
+        }
+        set(k, v) {
+          this.data[k] = v;
+        }
+      })();
+      this.history = { add() {}, all: () => [], clear() {} };
+      this.bookmarks = { add() {}, remove() {}, all: () => [] };
+      this.permissions = {
+        _entries: {},
+        get(origin, permission) {
+          const e = this._entries[`${origin}|${permission}`];
+          return e ? e.decision : null;
+        },
+        remember(origin, permission, decision) {
+          this._entries[`${origin}|${permission}`] = { origin, permission, decision };
+        },
+        forget(origin, permission) {
+          delete this._entries[`${origin}|${permission}`];
+        },
+        all() {
+          return Object.values(this._entries);
+        },
+      };
+    }
+  }
+}
+
+let normalProfileSingleton = null;
+
+function getNormalProfile(userDataDir) {
+  if (!normalProfileSingleton) {
+    normalProfileSingleton = new BrowserProfile({
+      id: 'default',
+      partition: 'persist:default',
+      persistent: true,
+      userDataDir: path.join(userDataDir, 'profiles', 'default'),
+    });
+  }
+  return normalProfileSingleton;
+}
+
+let incognitoCounter = 0;
+
+function createIncognitoProfile() {
+  incognitoCounter += 1;
+  return new BrowserProfile({
+    id: `incognito-${incognitoCounter}-${Date.now()}`,
+    // No "persist:" prefix => Electron treats this as an in-memory,
+    // non-persistent partition.
+    partition: `incognito-${incognitoCounter}-${Date.now()}`,
+    persistent: false,
+  });
+}
+
+module.exports = { BrowserProfile, getNormalProfile, createIncognitoProfile };

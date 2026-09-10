@@ -1,0 +1,347 @@
+'use strict';
+
+const path = require('path');
+const { WebContentsView } = require('electron');
+
+const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
+const TAB_PRELOAD = path.join(__dirname, '..', 'preload', 'tab-preload.js');
+const INTERNAL_PRELOAD = path.join(__dirname, '..', 'preload', 'internal-preload.js');
+
+function isBoldUrl(url) {
+  return typeof url === 'string' && url.startsWith('bold://');
+}
+
+/**
+ * TabManager = state (per spec's model/view separation: TabManager holds
+ * state, BrowserView/WebContentsView is the Chromium view, the toolbar in
+ * renderer/ is controls). One TabManager per BrowserWindow.
+ */
+class TabManager {
+  /**
+   * @param {object} cosmetic - { engine: CosmeticFilterEngine, isEnabledForHost(host): boolean }
+   *   Passed in from main.js so the pure cosmetic engine stays decoupled
+   *   from Electron view-management code — this class is the only place
+   *   that actually calls webContents.insertCSS.
+   */
+  constructor(win, profile, { onTabUpdate, cosmetic }) {
+    this.win = win;
+    this.profile = profile;
+    this.onTabUpdate = onTabUpdate;
+    this.cosmetic = cosmetic || null;
+    this.tabs = new Map(); // id -> { id, view, url, title, loading, pinned, muted, favicon }
+    this.order = []; // tab ids in display order
+    this.activeId = null;
+    this._nextId = 1;
+    this._closedStack = []; // for reopen-closed-tab
+
+    this.win.on('resize', () => this._layoutActiveView());
+  }
+
+  _newId() {
+    return `t${this._nextId++}`;
+  }
+
+  createTab(url = 'https://example.com', { pinned = false, activate = true } = {}) {
+    const id = this._newId();
+    const view = new WebContentsView({
+      webPreferences: {
+        session: this.profile.ses,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        // bold:// pages get a distinct preload with a (still narrow)
+        // settings/history/etc. bridge; every other tab gets the empty
+        // tab-preload.js. Chosen once at creation time from the initial
+        // URL — see _wireEvents' will-navigate guard for why a
+        // page-triggered navigation can't retroactively gain this by
+        // navigating an ordinary tab to bold://later.
+        preload: isBoldUrl(url) ? INTERNAL_PRELOAD : TAB_PRELOAD,
+      },
+    });
+
+    const tab = {
+      id,
+      view,
+      url,
+      title: url,
+      loading: true,
+      pinned,
+      muted: false,
+      favicon: null,
+      private: !this.profile.persistent,
+      _internalNavAllowed: isBoldUrl(url), // permits this first load only
+    };
+
+    this._wireEvents(tab);
+    this.tabs.set(id, tab);
+    this.order.push(id);
+    view.webContents.loadURL(url);
+
+    if (activate) this.activateTab(id);
+    this._emit();
+    return tab;
+  }
+
+  _wireEvents(tab) {
+    const wc = tab.view.webContents;
+
+    wc.on('did-start-loading', () => {
+      tab.loading = true;
+      this._emit();
+    });
+    wc.on('did-stop-loading', () => {
+      tab.loading = false;
+      tab.url = wc.getURL();
+      if (this.profile.persistent && !isBoldUrl(tab.url)) {
+        this.profile.history.add(tab.url, tab.title);
+      }
+      this._emit();
+    });
+    wc.on('page-title-updated', (_e, title) => {
+      tab.title = title;
+      this._emit();
+    });
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      tab.favicon = favicons && favicons[0] ? favicons[0] : null;
+      this._emit();
+    });
+    wc.on('did-navigate', (_e, url) => {
+      tab.url = url;
+      this._emit();
+    });
+    wc.on('did-navigate-in-page', (_e, url) => {
+      tab.url = url;
+      this._emit();
+    });
+    wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (errorCode === -3) return; // ERR_ABORTED — usually a cancelled/expected nav
+      if (!isMainFrame) return;
+      tab.loading = false;
+      const html = errorPageHtml(validatedURL, errorDescription, errorCode);
+      wc.loadURL('data:text/html,' + encodeURIComponent(html));
+      this._emit();
+    });
+
+    // Cosmetic filtering (Phase 8): applied at dom-ready, isolated from
+    // network blocking. CSS-only injection — never script — see
+    // adblock/cosmeticEngine.js.
+    wc.on('dom-ready', () => {
+      this._applyCosmeticFilters(tab);
+    });
+
+    // Phase 18: don't let a page navigate itself (link click, JS
+    // location change) into a bold:// internal page — only an explicit,
+    // main-process-controlled navigate() call (address bar, an internal
+    // "Settings" button, or the tab's own initial creation URL) may load
+    // one. This is what actually prevents a malicious site from forging
+    // a link to bold://settings and having it load with internal
+    // privileges.
+    wc.on('will-navigate', (event, url) => {
+      if (!isBoldUrl(url)) return;
+      if (tab._internalNavAllowed) {
+        tab._internalNavAllowed = false; // one-shot, consumed here
+      } else {
+        event.preventDefault();
+      }
+    });
+
+    // New-window / target=_blank requests open as a new tab in this
+    // manager rather than an uncontrolled native window. bold:// is not
+    // reachable this way either, for the same reason as above.
+    wc.setWindowOpenHandler(({ url }) => {
+      if (isBoldUrl(url)) return { action: 'deny' };
+      this.createTab(url);
+      return { action: 'deny' };
+    });
+  }
+
+  _applyCosmeticFilters(tab) {
+    if (!this.cosmetic) return;
+    let host;
+    try {
+      host = new URL(tab.view.webContents.getURL()).hostname.toLowerCase();
+    } catch {
+      return;
+    }
+    if (!host) return;
+    if (!this.cosmetic.isEnabledForHost(host)) return;
+
+    const css = this.cosmetic.engine.cssForHost(host);
+    if (css) {
+      tab.view.webContents.insertCSS(css).catch(() => {
+        // Best-effort — a failed injection (e.g. page already navigated
+        // away) should never crash tab handling.
+      });
+    }
+  }
+
+  activateTab(id) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    if (this.activeId && this.tabs.has(this.activeId)) {
+      this.win.contentView.removeChildView(this.tabs.get(this.activeId).view);
+    }
+    this.activeId = id;
+    this.win.contentView.addChildView(tab.view);
+    this._layoutActiveView();
+    this._emit();
+  }
+
+  _layoutActiveView() {
+    if (!this.activeId) return;
+    const tab = this.tabs.get(this.activeId);
+    if (!tab) return;
+    const bounds = this.win.getContentBounds();
+    tab.view.setBounds({
+      x: 0,
+      y: TOOLBAR_HEIGHT,
+      width: bounds.width,
+      height: Math.max(0, bounds.height - TOOLBAR_HEIGHT),
+    });
+  }
+
+  closeTab(id) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+
+    this._closedStack.push({ url: tab.url, pinned: tab.pinned });
+    if (this._closedStack.length > 20) this._closedStack.shift();
+
+    if (this.activeId === id) {
+      this.win.contentView.removeChildView(tab.view);
+    }
+    tab.view.webContents.close();
+    this.tabs.delete(id);
+    this.order = this.order.filter((t) => t !== id);
+
+    if (this.activeId === id) {
+      const next = this.order[this.order.length - 1] || null;
+      this.activeId = null;
+      if (next) this.activateTab(next);
+    }
+    this._emit();
+  }
+
+  reopenClosedTab() {
+    const last = this._closedStack.pop();
+    if (last) this.createTab(last.url, { pinned: last.pinned });
+  }
+
+  duplicateTab(id) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    this.createTab(tab.url, { pinned: tab.pinned });
+  }
+
+  switchToNext() {
+    if (this.order.length < 2) return;
+    const idx = this.order.indexOf(this.activeId);
+    this.activateTab(this.order[(idx + 1) % this.order.length]);
+  }
+
+  switchToPrevious() {
+    if (this.order.length < 2) return;
+    const idx = this.order.indexOf(this.activeId);
+    this.activateTab(this.order[(idx - 1 + this.order.length) % this.order.length]);
+  }
+
+  setPinned(id, pinned) {
+    const tab = this.tabs.get(id);
+    if (tab) {
+      tab.pinned = pinned;
+      this._emit();
+    }
+  }
+
+  setMuted(id, muted) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.muted = muted;
+    tab.view.webContents.setAudioMuted(muted);
+    this._emit();
+  }
+
+  navigate(id, url) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const searchEngineUrl = this.profile.settings.get('searchEngineUrl', 'https://duckduckgo.com/?q=%s');
+    const normalized = normalizeUrlOrSearch(url, searchEngineUrl);
+    if (isBoldUrl(normalized)) tab._internalNavAllowed = true; // one-shot, consumed in will-navigate
+    tab.view.webContents.loadURL(normalized);
+  }
+
+  goBack(id) {
+    const tab = this.tabs.get(id);
+    if (tab && tab.view.webContents.canGoBack()) tab.view.webContents.goBack();
+  }
+
+  goForward(id) {
+    const tab = this.tabs.get(id);
+    if (tab && tab.view.webContents.canGoForward()) tab.view.webContents.goForward();
+  }
+
+  reload(id) {
+    const tab = this.tabs.get(id);
+    if (tab) tab.view.webContents.reload();
+  }
+
+  stop(id) {
+    const tab = this.tabs.get(id);
+    if (tab) tab.view.webContents.stop();
+  }
+
+  activeTab() {
+    return this.activeId ? this.tabs.get(this.activeId) : null;
+  }
+
+  serialize() {
+    return {
+      activeId: this.activeId,
+      tabs: this.order.map((id) => {
+        const t = this.tabs.get(id);
+        return {
+          id: t.id,
+          url: t.url,
+          title: t.title,
+          loading: t.loading,
+          pinned: t.pinned,
+          muted: t.muted,
+          favicon: t.favicon,
+          private: t.private,
+          canGoBack: t.view.webContents.canGoBack(),
+          canGoForward: t.view.webContents.canGoForward(),
+        };
+      }),
+    };
+  }
+
+  _emit() {
+    if (this.onTabUpdate) this.onTabUpdate(this.serialize());
+  }
+}
+
+function normalizeUrlOrSearch(input, searchEngineUrl = 'https://duckduckgo.com/?q=%s') {
+  const trimmed = input.trim();
+  if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(trimmed)) return trimmed; // includes bold://
+  if (/^localhost(:\d+)?/i.test(trimmed)) return 'http://' + trimmed;
+  // Looks like a bare domain (has a dot, no spaces) -> treat as URL.
+  if (/^[^\s]+\.[^\s]{2,}$/.test(trimmed) && !trimmed.includes(' ')) {
+    return 'https://' + trimmed;
+  }
+  // Otherwise treat as a search query, using the user's configured
+  // search engine (Settings -> Search). Falls back to a neutral default.
+  return searchEngineUrl.replace('%s', encodeURIComponent(trimmed));
+}
+
+function errorPageHtml(url, description, code) {
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+  return `<html><body style="font-family:sans-serif;padding:2rem;color:#333;">
+    <h2>This page didn't load</h2>
+    <p><strong>URL:</strong> ${esc(url)}</p>
+    <p><strong>Error:</strong> ${esc(description)} (${esc(code)})</p>
+  </body></html>`;
+}
+
+module.exports = { TabManager, normalizeUrlOrSearch };

@@ -1,0 +1,151 @@
+'use strict';
+
+const tabstrip = document.getElementById('tabstrip');
+const addressBar = document.getElementById('addressBar');
+const btnBack = document.getElementById('btnBack');
+const btnForward = document.getElementById('btnForward');
+const btnReload = document.getElementById('btnReload');
+const btnShields = document.getElementById('btnShields');
+const btnSettings = document.getElementById('btnSettings');
+const btnNewTab = document.getElementById('btnNewTab');
+const btnNewIncognito = document.getElementById('btnNewIncognito');
+const shieldsPanel = document.getElementById('shieldsPanel');
+const shieldsHost = document.getElementById('shieldsHost');
+const chkSiteEnabled = document.getElementById('chkSiteEnabled');
+const shieldsStats = document.getElementById('shieldsStats');
+const btnUpdateLists = document.getElementById('btnUpdateLists');
+const shieldsUpdateStatus = document.getElementById('shieldsUpdateStatus');
+const permissionPanel = document.getElementById('permissionPanel');
+const permissionText = document.getElementById('permissionText');
+const permissionRemember = document.getElementById('permissionRemember');
+const btnPermissionAllow = document.getElementById('btnPermissionAllow');
+const btnPermissionBlock = document.getElementById('btnPermissionBlock');
+
+let latestState = { activeId: null, tabs: [] };
+
+function render(state) {
+  latestState = state;
+  tabstrip.innerHTML = '';
+  for (const tab of state.tabs) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (tab.id === state.activeId ? ' active' : '') +
+      (tab.loading ? ' loading' : '') + (tab.private ? ' private' : '');
+    el.title = tab.url;
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'title';
+    titleEl.textContent = tab.title || tab.url;
+
+    const closeEl = document.createElement('span');
+    closeEl.className = 'close-btn';
+    closeEl.textContent = '\u00d7';
+    closeEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      window.boldBrowser.closeTab(tab.id);
+    });
+
+    el.appendChild(titleEl);
+    el.appendChild(closeEl);
+    el.addEventListener('click', () => window.boldBrowser.activateTab(tab.id));
+    tabstrip.appendChild(el);
+  }
+
+  const active = state.tabs.find((t) => t.id === state.activeId);
+  if (active && document.activeElement !== addressBar) {
+    addressBar.value = active.url;
+  }
+  btnBack.disabled = !(active && active.canGoBack);
+  btnForward.disabled = !(active && active.canGoForward);
+  btnReload.textContent = active && active.loading ? '\u2715' : '\u21bb';
+
+  refreshShieldsIfOpen();
+}
+
+window.boldBrowser.onTabsUpdate(render);
+
+btnNewTab.addEventListener('click', () => window.boldBrowser.newTab());
+btnNewIncognito.addEventListener('click', () => window.boldBrowser.newIncognitoWindow());
+btnSettings.addEventListener('click', () => window.boldBrowser.newTab('bold://settings'));
+
+btnBack.addEventListener('click', () => {
+  if (latestState.activeId) window.boldBrowser.goBack(latestState.activeId);
+});
+btnForward.addEventListener('click', () => {
+  if (latestState.activeId) window.boldBrowser.goForward(latestState.activeId);
+});
+btnReload.addEventListener('click', () => {
+  const active = latestState.tabs.find((t) => t.id === latestState.activeId);
+  if (!latestState.activeId) return;
+  if (active && active.loading) window.boldBrowser.stop(latestState.activeId);
+  else window.boldBrowser.reload(latestState.activeId);
+});
+
+addressBar.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && latestState.activeId) {
+    window.boldBrowser.navigate(latestState.activeId, addressBar.value);
+    addressBar.blur();
+  }
+});
+
+btnShields.addEventListener('click', async () => {
+  shieldsPanel.classList.toggle('hidden');
+  if (!shieldsPanel.classList.contains('hidden')) await refreshShieldsIfOpen();
+});
+
+async function refreshShieldsIfOpen() {
+  if (shieldsPanel.classList.contains('hidden')) return;
+  const state = await window.boldBrowser.getAdBlockState();
+  if (!state) return;
+  shieldsHost.textContent = state.host || '(no site)';
+  chkSiteEnabled.checked = state.siteEnabled;
+  shieldsStats.textContent =
+    `Blocked on this site: ${state.blockedOnSite} · Total this session: ${state.totalBlocked}`;
+}
+
+chkSiteEnabled.addEventListener('change', async () => {
+  const active = latestState.tabs.find((t) => t.id === latestState.activeId);
+  if (!active) return;
+  const host = new URL(active.url).hostname;
+  await window.boldBrowser.setSiteAdBlockEnabled(host, chkSiteEnabled.checked);
+  window.boldBrowser.reload(active.id);
+});
+
+btnUpdateLists.addEventListener('click', async () => {
+  shieldsUpdateStatus.textContent = 'Updating...';
+  const result = await window.boldBrowser.updateFilterLists();
+  shieldsUpdateStatus.textContent = result.ok
+    ? 'Filter lists updated.'
+    : `Update failed: ${result.error || 'unknown error'}`;
+});
+
+// --- Permission prompts (Phase 14) --------------------------------------
+// A simple FIFO queue: if multiple permission requests arrive close
+// together (rare, but possible with multiple tabs), show one at a time
+// rather than clobbering the panel.
+const permissionQueue = [];
+let currentPermissionRequest = null;
+
+window.boldBrowser.onPermissionRequest((req) => {
+  permissionQueue.push(req);
+  showNextPermissionPrompt();
+});
+
+function showNextPermissionPrompt() {
+  if (currentPermissionRequest || permissionQueue.length === 0) return;
+  currentPermissionRequest = permissionQueue.shift();
+  permissionText.textContent = `${currentPermissionRequest.origin} wants to ${currentPermissionRequest.label}.`;
+  permissionRemember.checked = false;
+  shieldsPanel.classList.add('hidden');
+  permissionPanel.classList.remove('hidden');
+}
+
+function respondToCurrentPermission(decision) {
+  if (!currentPermissionRequest) return;
+  window.boldBrowser.respondPermission(currentPermissionRequest.id, decision, permissionRemember.checked);
+  currentPermissionRequest = null;
+  permissionPanel.classList.add('hidden');
+  showNextPermissionPrompt();
+}
+
+btnPermissionAllow.addEventListener('click', () => respondToCurrentPermission('granted'));
+btnPermissionBlock.addEventListener('click', () => respondToCurrentPermission('denied'));

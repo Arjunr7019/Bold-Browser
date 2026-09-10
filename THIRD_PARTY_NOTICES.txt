@@ -1,0 +1,17 @@
+THIRD-PARTY NOTICES (placeholder)
+
+This product uses Electron (which bundles Chromium and Node.js).
+Electron/Chromium license text and required notices must be inserted
+here before any distribution. This file must also list:
+
+- Electron license + notices
+- Chromium license + notices (as bundled by Electron)
+- Any filter list(s) actually shipped/fetched by default: source,
+  license, attribution requirements (the bundled starter.txt is a tiny
+  hand-written illustrative list, not a redistributed third-party list,
+  but any REAL list you point FilterListManager at must be recorded here)
+- Any npm dependencies (electron-builder is a devDependency only, not
+  bundled in the shipped app, but check its transitive deps if that
+  changes)
+
+Do not ship a build without completing this file.
