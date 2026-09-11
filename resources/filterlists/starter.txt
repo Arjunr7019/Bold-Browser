@@ -11,9 +11,26 @@
 ! THIRD_PARTY_NOTICES.txt. Do not distribute this starter list as if it
 ! were a complete or maintained blocklist.
 
+! General ad/tracking networks
 ||doubleclick.net^
 ||googlesyndication.com^
 ||googleadservices.com^
 ||adnxs.com^
 ||scorecardresearch.com^
 ||adservice.google.com^$third-party
+
+! YouTube — ad-request/tracking endpoints only (path-scoped rules, see
+! engine.js's ||domain/path^ support). This blocks the ad-manifest and
+! tracking calls YouTube's page makes as *separate* requests, which can
+! reduce some ads and stop some tracking pings. It deliberately does NOT
+! attempt to block googlevideo.com wholesale: that CDN serves the actual
+! video content AND ad video segments from the same host/paths, so a
+! domain-level block there would break normal video playback. In-player
+! video ads served this way are NOT reliably blockable by request-level
+! filtering alone — see FILTERS.md and the note atop engine.js for why
+! this is a fundamental limitation, not a bug in this list.
+||youtube.com/api/stats/ads^
+||youtube.com/pagead/^
+||youtube.com/ptracking^
+||googleads.g.doubleclick.net^
+||static.doubleclick.net^

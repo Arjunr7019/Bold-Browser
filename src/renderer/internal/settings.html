@@ -43,7 +43,6 @@
           <option value="dark">Dark</option>
         </select>
       </label>
-      <p class="hint">Theme switching isn't wired into the toolbar UI yet — this stores the preference for a future milestone.</p>
     </section>
 
     <section id="search" class="settings-section hidden">
@@ -75,6 +74,8 @@
       <h2>Ad blocking</h2>
       <label><input type="checkbox" id="adBlockEnabled" /> Block ads and trackers</label>
       <label><input type="checkbox" id="cosmeticFilteringEnabled" /> Hide leftover ad containers (cosmetic filtering)</label>
+      <label><input type="checkbox" id="youtubeAdSkipEnabled" /> Skip in-player YouTube video ads (experimental)</label>
+      <p class="hint">The YouTube option is different from the other two: it runs a small script on youtube.com pages that watches for the player's own "ad showing" state and clicks skip or fast-forwards — CSS-only blocking can't reach ads served from the same player/CDN as the real video. It's best-effort and may break when YouTube changes its page. See FILTERS.md for details.</p>
       <p class="hint">Per-site overrides live in the Shields panel (shield icon in the toolbar), not here.</p>
       <button id="btnUpdateLists">Update filter lists now</button>
       <p id="updateStatus"></p>

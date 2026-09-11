@@ -14,11 +14,22 @@ Main process (Node.js, privileged — src/main/)
  ├─ downloads.js         — safe download handling
  ├─ permissions.js       — permission prompt routing + remembered decisions
  ├─ internalPages.js     — bold:// privileged scheme (settings, about)
- └─ adblock/
-     ├─ engine.js          — pure AdBlockEngine (network), no Electron dependency
-     ├─ cosmeticEngine.js  — pure CosmeticFilterEngine (element hiding), isolated from engine.js
-     ├─ filterListManager.js — fetch/validate/atomic-swap filter lists
-     └─ sessionBridge.js   — the ONLY file coupling engine.js to Electron's webRequest
+ ├─ adblock/
+ │   ├─ engine.js          — pure AdBlockEngine (network), no Electron dependency
+ │   ├─ cosmeticEngine.js  — pure CosmeticFilterEngine (element hiding), isolated from engine.js
+ │   ├─ braveEngine.js     — optional wrapper around Brave's adblock-rust
+ │   │                       native engine (npm `adblock-rs`); preferred
+ │   │                       over engine.js/cosmeticEngine.js when
+ │   │                       available, with a real fallback when it
+ │   │                       isn't — see FILTERS.md
+ │   ├─ filterListManager.js — fetch/validate/atomic-swap filter lists
+ │   └─ sessionBridge.js   — the ONLY file coupling engine.js/braveEngine.js to Electron's webRequest
+ └─ sitescripts/
+     └─ youtubeAdSkip.js   — YouTube-only in-player ad-skip script; the one
+                             place in the codebase that injects JS (not
+                             just CSS) into a page — see "YouTube ad-skip"
+                             below and FILTERS.md for why it's separate
+                             from adblock/ entirely.
 
 Chrome window (renderer, sandboxed, contextIsolation — src/renderer/)
  └─ toolbar UI: tab strip, address bar, nav buttons, Shields panel,
@@ -47,7 +58,7 @@ mirrors the CEF/C++ sibling project's `IFilterEngine` contract on
 purpose, so:
 
 - Both are unit-testable with plain `node --test`, no app launch needed
-  (29 tests total, see `test/`).
+  (43 tests total, see `test/`).
 - The blocking/hiding logic could be relocated (e.g. into a native
   module, or ported to the CEF version) without touching Electron-specific
   code.
@@ -66,6 +77,42 @@ ever produce `selector { display: none !important; }` text, and
 `>` before it's ever added to the engine — so even a corrupted or
 malicious cosmetic list can't inject something other than a hide rule,
 and never JavaScript.
+
+## Brave adblock-rust engine (`adblock/braveEngine.js`)
+
+Optional, additive layer preferred over `engine.js`/`cosmeticEngine.js`
+when available — see `FILTERS.md` for the full picture, including what's
+unverified (it's a native module; this environment has no network access
+to install or exercise it) and what's deliberately not wired up
+(uBlock Origin scriptlet resources, incremental generic-selector
+hiding). Architecturally it follows the same isolation principle as the
+two hand-rolled engines: `braveEngine.js` itself never assumes Electron
+is available beyond `require('adblock-rs')` — the pure formatting/mapping
+helpers (`cssFromHideSelectors`, `mapElectronResourceType`) are directly
+unit-testable — and `sessionBridge.js`/`tabManager.js` remain the only
+places that actually call into Electron APIs with its results. Every
+call into the native module is wrapped in try/catch specifically so a
+failure to load or an unexpected throw falls back to the hand-rolled
+engines rather than breaking ad blocking or crashing the app.
+
+## YouTube ad-skip (`sitescripts/youtubeAdSkip.js`)
+
+Deliberately NOT part of `adblock/` — it solves a different problem
+(in-player video ads that share a host/CDN with real content, which
+neither domain-based network rules nor CSS-only cosmetic rules can
+reach) using a different mechanism (polling the player's own DOM state
+and clicking its skip control / seeking to the end via
+`webContents.executeJavaScript`, run from `tabManager.js`'s `dom-ready`
+handler right alongside `_applyCosmeticFilters`). It's the one place in
+this codebase that injects JavaScript into a page rather than CSS or
+network rules, so it's scoped as tightly as code review can make it:
+fixed bundled script, `youtube.com`/`www.youtube.com` hostname check
+only, gated behind its own Settings toggle stacked on top of the
+existing per-site ad-blocking check. See `FILTERS.md` for the full
+reasoning, and `SECURITY.md` for why this doesn't weaken the
+CSS-only guarantee documented for `cosmeticEngine.js` — that guarantee
+still holds; this is a separate, explicitly-labeled feature living
+outside `adblock/` entirely.
 
 ## bold:// scheme
 

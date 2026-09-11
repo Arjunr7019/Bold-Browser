@@ -57,4 +57,5 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   // Subscriptions (main -> renderer push updates)
   onTabsUpdate: (cb) => ipcRenderer.on('tabs:update', (_e, state) => cb(state)),
   onDownloadUpdate: (cb) => ipcRenderer.on('downloads:update', (_e, record) => cb(record)),
+  onSettingsUpdate: (cb) => ipcRenderer.on('settings:update', (_e, payload) => cb(payload)),
 });

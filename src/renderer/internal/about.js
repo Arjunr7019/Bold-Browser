@@ -1,6 +1,9 @@
 'use strict';
 
 async function render() {
+  const settings = await window.boldInternal.getSettings();
+  document.documentElement.setAttribute('data-theme', settings.theme === 'dark' ? 'dark' : 'light');
+
   const info = await window.boldInternal.getAppInfo();
   const dl = document.getElementById('info');
   const rows = [

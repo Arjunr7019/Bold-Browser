@@ -1,6 +1,6 @@
 'use strict';
 
-const tabstrip = document.getElementById('tabstrip');
+const tabstrip = document.getElementById('tabsContainer');
 const addressBar = document.getElementById('addressBar');
 const btnBack = document.getElementById('btnBack');
 const btnForward = document.getElementById('btnForward');
@@ -22,6 +22,15 @@ const btnPermissionAllow = document.getElementById('btnPermissionAllow');
 const btnPermissionBlock = document.getElementById('btnPermissionBlock');
 
 let latestState = { activeId: null, tabs: [] };
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+}
+
+window.boldBrowser.getSettings().then((settings) => applyTheme(settings.theme));
+window.boldBrowser.onSettingsUpdate(({ key, value }) => {
+  if (key === 'theme') applyTheme(value);
+});
 
 function render(state) {
   latestState = state;

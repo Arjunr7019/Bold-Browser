@@ -2,6 +2,8 @@
 
 const path = require('path');
 const { WebContentsView } = require('electron');
+const { isYouTubeHost, YOUTUBE_AD_CSS, YOUTUBE_AD_SKIP_JS } = require('./sitescripts/youtubeAdSkip');
+const braveEngine = require('./adblock/braveEngine');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
 const TAB_PRELOAD = path.join(__dirname, '..', 'preload', 'tab-preload.js');
@@ -22,12 +24,16 @@ class TabManager {
    *   Passed in from main.js so the pure cosmetic engine stays decoupled
    *   from Electron view-management code — this class is the only place
    *   that actually calls webContents.insertCSS.
+   * @param {{ get: () => object|null }} [brave] - getter returning the
+   *   current Brave adblock-rust Engine for this profile, or null if
+   *   unavailable/not built. See adblock/braveEngine.js.
    */
-  constructor(win, profile, { onTabUpdate, cosmetic }) {
+  constructor(win, profile, { onTabUpdate, cosmetic, brave }) {
     this.win = win;
     this.profile = profile;
     this.onTabUpdate = onTabUpdate;
     this.cosmetic = cosmetic || null;
+    this.brave = brave || null;
     this.tabs = new Map(); // id -> { id, view, url, title, loading, pinned, muted, favicon }
     this.order = []; // tab ids in display order
     this.activeId = null;
@@ -127,6 +133,8 @@ class TabManager {
     // adblock/cosmeticEngine.js.
     wc.on('dom-ready', () => {
       this._applyCosmeticFilters(tab);
+      this._applyBraveEngineCosmetics(tab);
+      this._applyYouTubeAdSkip(tab);
     });
 
     // Phase 18: don't let a page navigate itself (link click, JS
@@ -173,6 +181,69 @@ class TabManager {
         // away) should never crash tab handling.
       });
     }
+  }
+
+  /** Cosmetic hiding + scriptlet injection from the Brave adblock-rust
+   * engine, when one was successfully built for this profile (see
+   * main.js's setupAdBlockForProfile / braveEngine.js). Fully independent
+   * of _applyCosmeticFilters above — if the Brave engine isn't available,
+   * this is simply a no-op and the hand-rolled engine's rules (already
+   * applied above) still stand on their own.
+   *
+   * `injected_script` (when non-empty) is uBlock-Origin-format scriptlet
+   * code the matched filter list asked to run on this page — e.g. the
+   * kind of rule that neutralizes an ad-insertion API at the source
+   * rather than reacting to it afterward. It only comes from resources
+   * explicitly loaded via `useResources()` when the engine was built
+   * (see FILTERS.md) — with no resources loaded, this will simply always
+   * be empty, and only `hide_selectors` (CSS) has any effect. */
+  _applyBraveEngineCosmetics(tab) {
+    if (!this.brave) return;
+    const engine = this.brave.get();
+    if (!engine) return;
+
+    let host;
+    let url;
+    try {
+      url = tab.view.webContents.getURL();
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      return;
+    }
+    if (!host) return;
+    if (this.cosmetic && !this.cosmetic.isEnabledForHost(host)) return;
+
+    const resources = braveEngine.urlCosmeticResources(engine, url);
+    if (!resources) return;
+
+    const css = braveEngine.cssFromHideSelectors(resources.hide_selectors);
+    if (css) {
+      tab.view.webContents.insertCSS(css).catch(() => {});
+    }
+    if (resources.injected_script) {
+      tab.view.webContents.executeJavaScript(resources.injected_script, true).catch(() => {});
+    }
+  }
+
+  /** YouTube in-player video-ad skipping (experimental) — see
+   * sitescripts/youtubeAdSkip.js for why this is architecturally
+   * separate from _applyCosmeticFilters (it injects JS into the page,
+   * not just CSS, and only ever for youtube.com). Gated behind both the
+   * general per-site ad-blocking check and its own dedicated Settings
+   * toggle, so either one turns it off. */
+  _applyYouTubeAdSkip(tab) {
+    let host;
+    try {
+      host = new URL(tab.view.webContents.getURL()).hostname.toLowerCase();
+    } catch {
+      return;
+    }
+    if (!isYouTubeHost(host)) return;
+    if (this.cosmetic && !this.cosmetic.isEnabledForHost(host)) return;
+    if (!this.profile.settings.get('youtubeAdSkipEnabled', true)) return;
+
+    tab.view.webContents.insertCSS(YOUTUBE_AD_CSS).catch(() => {});
+    tab.view.webContents.executeJavaScript(YOUTUBE_AD_SKIP_JS, true).catch(() => {});
   }
 
   activateTab(id) {

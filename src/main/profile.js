@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   // Ad blocking
   adBlockEnabled: true,
   cosmeticFilteringEnabled: true,
+  youtubeAdSkipEnabled: true, // experimental — see FILTERS.md
   // Privacy / Security
   httpsUpgrade: true,
   thirdPartyCookiesBlocked: true,

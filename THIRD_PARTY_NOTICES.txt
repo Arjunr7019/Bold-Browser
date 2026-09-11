@@ -13,5 +13,34 @@ here before any distribution. This file must also list:
 - Any npm dependencies (electron-builder is a devDependency only, not
   bundled in the shipped app, but check its transitive deps if that
   changes)
+- `src/main/sitescripts/youtubeAdSkip.js` is an original implementation
+  written for this project — no code from any external source is
+  included in it — but the general technique (poll the player for its
+  ad-showing state, click skip / seek to end, hide surrounding ad UI via
+  CSS) was requested with
+  https://github.com/antonlam/youtube-adblock-javascript (MIT License)
+  as the named reference. Noted here for attribution completeness even
+  though no code from that repository is reproduced.
+- **`adblock-rs`** (npm dependency, used in `src/main/adblock/braveEngine.js`):
+  Brave's `adblock-rust` engine, https://github.com/brave/adblock-rust,
+  **license: MPL-2.0**. This is a real runtime dependency (not a
+  devDependency) — bundled into the shipped app, unlike electron-builder.
+  MPL-2.0 is a file-level copyleft license: confirm your distribution
+  approach satisfies its terms (generally: source availability for any
+  modified MPL-licensed files themselves) before shipping. This was not
+  independently reviewed by a lawyer as part of this integration — do
+  that before a real release, not after.
+- **Default filter lists** (fetched at runtime by `FilterListManager`,
+  see `src/main/main.js`'s `getFilterListManager` and `FILTERS.md`):
+  EasyList and EasyPrivacy, both from https://easylist.to. Their license
+  terms were NOT independently verified/fetched as part of this
+  integration (no network access in this development environment) —
+  confirm their current license and any attribution requirements at
+  https://easylist.to before shipping a build that fetches them by
+  default.
+- If you wire up real uBlock Origin scriptlet/redirect resources (see
+  FILTERS.md's note on `loadUBlockResourcesFromDisk`), record their
+  source and license here too — the uBlock Origin repository has its own
+  license terms, not inherited from adblock-rust's MPL-2.0.
 
 Do not ship a build without completing this file.

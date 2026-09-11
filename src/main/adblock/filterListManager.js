@@ -147,7 +147,15 @@ function basicValidate(text) {
     return { valid: false, reason: 'too_short' };
   }
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const ruleLike = lines.filter((l) => l.includes('||') || l.startsWith('@@') || l.startsWith('!'));
+  const ruleLike = lines.filter(
+    (l) =>
+      l.includes('||') ||
+      l.includes('##') ||
+      l.includes('#@#') ||
+      l.startsWith('@@') ||
+      l.startsWith('!') ||
+      l.startsWith('[')
+  );
   if (ruleLike.length < lines.length * 0.5) {
     return { valid: false, reason: 'does_not_look_like_a_filter_list' };
   }

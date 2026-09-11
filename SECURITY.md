@@ -25,7 +25,24 @@
   everything."
 - Cosmetic filter rules can only ever produce CSS selector text
   (`isPlausibleSelector()` rejects anything containing `{`, `}`, `<`,
-  `>`) — never script injection, even from a corrupted filter list.
+  `>`) — never script injection, even from a corrupted filter list. There
+  are two deliberate exceptions to this in the whole codebase, both
+  narrowly scoped and documented in `FILTERS.md`:
+  - `sitescripts/youtubeAdSkip.js` (YouTube in-player ad skipping): a
+    fixed, bundled script — never fetched or built from input — injected
+    only when the tab's hostname is `youtube.com`/`www.youtube.com`.
+  - `adblock/braveEngine.js`'s use of the Brave adblock-rust engine's
+    `injected_script` (uBlock-Origin-style scriptlet resources matched
+    for a URL): only non-empty when `useResources()` was explicitly
+    called with resource definitions (not done by default — see
+    `FILTERS.md`), so out of the box this is inert. If you do wire up
+    real uBO resources, understand that you're then trusting whatever
+    scriptlet source you loaded to run in every matching page's context
+    — treat that resource source with the same care as any other code
+    dependency.
+  Both only run when the general per-site ad-blocking check passes
+  (`cosmetic.isEnabledForHost`); the YouTube script additionally has its
+  own dedicated Settings toggle on top of that.
 - `webview` attachment is denied app-wide.
 - Filter-list updates use validate -> write-temp -> atomic-rename; a bad
   download never overwrites a working filter database.

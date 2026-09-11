@@ -174,3 +174,41 @@ test('parseFilterList: separates block and exception rules', () => {
   assert.equal(blockRules.length, 2);
   assert.equal(exceptionRules.length, 1);
 });
+
+test('parseLine: domain + path rule is parsed', () => {
+  const rule = parseLine('||youtube.com/pagead/^');
+  assert.ok(rule);
+  assert.equal(rule.domain, 'youtube.com');
+  assert.equal(rule.pathPrefix, '/pagead/');
+});
+
+test('AdBlockEngine: domain+path rule blocks only matching paths', () => {
+  const engine = new AdBlockEngine();
+  engine.loadFilterListText('||youtube.com/pagead/^');
+  const blocked = engine.match({
+    url: 'https://youtube.com/pagead/adview',
+    resourceType: 'xhr',
+    thirdParty: false,
+    topLevelOrigin: 'https://youtube.com/watch?v=x',
+  });
+  const allowed = engine.match({
+    url: 'https://youtube.com/watch?v=x',
+    resourceType: 'document',
+    thirdParty: false,
+    topLevelOrigin: 'https://youtube.com/watch?v=x',
+  });
+  assert.equal(blocked.action, 'block');
+  assert.equal(allowed.action, 'allow');
+});
+
+test('AdBlockEngine: domain-only rule still matches regardless of path (backward compatible)', () => {
+  const engine = new AdBlockEngine();
+  engine.loadFilterListText('||ads.example.com^');
+  const result = engine.match({
+    url: 'https://ads.example.com/any/path/at/all',
+    resourceType: 'script',
+    thirdParty: true,
+    topLevelOrigin: 'https://news.example.org',
+  });
+  assert.equal(result.action, 'block');
+});

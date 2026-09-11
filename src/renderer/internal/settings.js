@@ -21,10 +21,15 @@ const fields = {
   httpsUpgrade: document.getElementById('httpsUpgrade'),
   adBlockEnabled: document.getElementById('adBlockEnabled'),
   cosmeticFilteringEnabled: document.getElementById('cosmeticFilteringEnabled'),
+  youtubeAdSkipEnabled: document.getElementById('youtubeAdSkipEnabled'),
   downloadLocation: document.getElementById('downloadLocation'),
   askWhereToSaveDownloads: document.getElementById('askWhereToSaveDownloads'),
   hardwareAcceleration: document.getElementById('hardwareAcceleration'),
 };
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+}
 
 async function loadSettings() {
   const settings = await window.boldInternal.getSettings();
@@ -33,6 +38,7 @@ async function loadSettings() {
     if (el.type === 'checkbox') el.checked = Boolean(settings[key]);
     else el.value = settings[key];
   }
+  applyTheme(settings.theme);
 }
 
 for (const [key, el] of Object.entries(fields)) {
@@ -42,6 +48,10 @@ for (const [key, el] of Object.entries(fields)) {
     window.boldInternal.setSetting(key, value);
   });
 }
+
+// Live preview: apply immediately on selection, don't wait for the
+// round-trip through main -> other windows.
+fields.theme.addEventListener('change', () => applyTheme(fields.theme.value));
 
 document.getElementById('btnUpdateLists').addEventListener('click', async () => {
   const statusEl = document.getElementById('updateStatus');

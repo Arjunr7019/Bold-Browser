@@ -19,6 +19,7 @@ const MIME_TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',
   '.css': 'text/css',
+  '.png': 'image/png',
 };
 
 /** Must be called before app.whenReady() — Electron requires privileged
@@ -37,13 +38,29 @@ function registerBoldScheme() {
   ]);
 }
 
-/** Must be called after app.whenReady(). Serves only the fixed allowlisted
- * pages above — a request for anything else gets a 404, never a
- * filesystem read outside INTERNAL_DIR (Phase 18: don't let websites
- * register or spoof these schemes; this handler is the only thing that
- * can ever answer for bold://, and it only ever serves known-good files). */
-function registerBoldProtocolHandler() {
-  protocol.handle('bold', (request) => {
+/** Must be called after app.whenReady(), once per session that will ever
+ * load a bold:// page. The module-level `protocol.handle()` API only
+ * registers a handler for session.defaultSession — any other session
+ * (e.g. the 'persist:default' partition every normal-profile tab
+ * actually uses, or an incognito partition) needs its OWN registration
+ * via `ses.protocol.handle()`, or requests to bold:// in that session
+ * silently abort (Chromium reports ERR_ABORTED for an unhandled custom
+ * scheme) with no visible error. This is what previously caused
+ * bold://settings to render as a blank tab: the handler existed, but
+ * only on a session no tab was ever using.
+ *
+ * Serves only the fixed allowlisted pages above — a request for
+ * anything else gets a 404, never a filesystem read outside
+ * INTERNAL_DIR (Phase 18: don't let websites register or spoof these
+ * schemes; this handler is the only thing that can ever answer for
+ * bold://, and it only ever serves known-good files). */
+const registeredSessions = new WeakSet();
+
+function registerBoldProtocolHandlerForSession(ses) {
+  if (registeredSessions.has(ses)) return; // avoid "second handler" errors
+  registeredSessions.add(ses);
+
+  ses.protocol.handle('bold', (request) => {
     const url = new URL(request.url);
     const page = url.hostname; // e.g. bold://settings -> hostname === 'settings'
 
@@ -74,4 +91,4 @@ function registerBoldProtocolHandler() {
   });
 }
 
-module.exports = { registerBoldScheme, registerBoldProtocolHandler, PAGES };
+module.exports = { registerBoldScheme, registerBoldProtocolHandlerForSession, PAGES };

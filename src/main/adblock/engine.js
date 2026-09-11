@@ -23,6 +23,7 @@
  *
  * Supported rule syntax (subset of established adblock filter syntax):
  *   ||domain.tld^              -- block requests to this domain and subdomains
+ *   ||domain.tld/path^         -- block only requests whose path starts with /path
  *   ||domain.tld^$third-party  -- block only when third-party
  *   ||domain.tld^$script,image -- block only for these resource types
  *   @@||domain.tld^            -- exception (never block this domain)
@@ -33,11 +34,23 @@
  * implementation — extending it (regex rules, cosmetic selectors, more
  * options) is future-milestone work, same as the CEF version's
  * FilterParser/RuleMatcher split.
+ *
+ * Known limitation (see FILTERS.md): sites that serve ads from the same
+ * domain/CDN as their real content — YouTube's in-player video ads being
+ * the canonical example — cannot be reliably blocked by domain-only
+ * rules, since the ad and the content share a host. Path-prefix matching
+ * (above) reaches the *request* endpoints for ads (e.g. tracking/ad-manifest
+ * calls under youtube.com), but the actual ad video segments are served
+ * from the same googlevideo.com CDN paths as regular video and are not
+ * blockable this way without breaking playback. This is a fundamental
+ * limitation of request-level blocking, not specific to this engine —
+ * even full-scale ad blockers fight this on an ongoing basis.
  */
 
 class FilterRule {
-  constructor({ domain, raw, isException, resourceTypes, thirdPartyOnly }) {
+  constructor({ domain, pathPrefix, raw, isException, resourceTypes, thirdPartyOnly }) {
     this.domain = domain; // lowercase, no wildcards for this subset
+    this.pathPrefix = pathPrefix || null; // e.g. '/pagead/' — null means "any path"
     this.raw = raw;
     this.isException = isException;
     this.resourceTypes = resourceTypes; // Set<string> | null (null = all types)
@@ -60,12 +73,14 @@ function parseLine(line) {
     body = body.slice(2);
   }
 
-  // Only support the ||domain^[$options] shape for this subset.
-  const match = /^\|\|([a-z0-9.\-*]+)\^(\$(.+))?$/i.exec(body);
+  // ||domain.tld[/path]^[$options] — path is optional; when present it's
+  // matched as a prefix against the request's pathname (see findBlockRule).
+  const match = /^\|\|([a-z0-9.\-*]+)(\/[^^$]*)?\^(\$(.+))?$/i.exec(body);
   if (!match) return null;
 
   const domain = match[1].toLowerCase();
-  const optionsRaw = match[3];
+  const pathPrefix = match[2] || null;
+  const optionsRaw = match[4];
 
   let resourceTypes = null;
   let thirdPartyOnly = false;
@@ -77,7 +92,7 @@ function parseLine(line) {
     if (typeOpts.length > 0) resourceTypes = new Set(typeOpts);
   }
 
-  return new FilterRule({ domain, raw: trimmed, isException, resourceTypes, thirdPartyOnly });
+  return new FilterRule({ domain, pathPrefix, raw: trimmed, isException, resourceTypes, thirdPartyOnly });
 }
 
 /** Parses full filter-list text into { blockRules, exceptionRules }. */
@@ -103,6 +118,14 @@ function hostMatchesDomain(host, domain) {
 function extractHost(url) {
   try {
     return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function extractPath(url) {
+  try {
+    return new URL(url).pathname;
   } catch {
     return '';
   }
@@ -141,11 +164,12 @@ class FilterDatabase {
     }
   }
 
-  findBlockRule(host, resourceType, thirdParty) {
+  findBlockRule(host, resourceType, thirdParty, pathname) {
     for (const rule of this._candidates(this.blockIndex, host)) {
       if (!hostMatchesDomain(host, rule.domain)) continue;
       if (rule.thirdPartyOnly && !thirdParty) continue;
       if (rule.resourceTypes && !rule.resourceTypes.has(resourceType)) continue;
+      if (rule.pathPrefix && !(pathname || '').startsWith(rule.pathPrefix)) continue;
       return rule;
     }
     return null;
@@ -224,6 +248,7 @@ class AdBlockEngine {
   match(requestContext) {
     const { url, resourceType, thirdParty, topLevelOrigin } = requestContext;
     const host = extractHost(url);
+    const pathname = extractPath(url);
     const topLevelHost = extractHost(topLevelOrigin || url);
 
     if (!this.enabled) {
@@ -239,7 +264,7 @@ class AdBlockEngine {
       return { action: 'allow', reason: 'list_exception' };
     }
 
-    const rule = this.db.findBlockRule(host, resourceType, thirdParty);
+    const rule = this.db.findBlockRule(host, resourceType, thirdParty, pathname);
     if (rule) {
       this.stats.recordBlock(topLevelHost);
       return { action: 'block', reason: 'matched_rule', ruleId: rule.raw };

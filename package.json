@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "postinstall": "node scripts/postinstall.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
@@ -16,10 +17,14 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
+    "@electron/rebuild": "^3.6.0",
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
   "dependencies": {},
+  "optionalDependencies": {
+    "adblock-rs": "^0.13.3"
+  },
   "build": {
     "appId": "com.boldbrowser.app",
     "productName": "Bold Browser",
@@ -30,7 +35,11 @@
     "files": [
       "src/**/*",
       "resources/**/*",
+      "node_modules/**/*",
       "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/adblock-rs/**/*"
     ],
     "win": {
       "target": [

@@ -3,17 +3,18 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, session } = require('electron');
 
 const { TabManager } = require('./tabManager');
 const { getNormalProfile, createIncognitoProfile } = require('./profile');
 const { AdBlockEngine } = require('./adblock/engine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
+const braveEngine = require('./adblock/braveEngine');
 const { FilterListManager, basicValidate } = require('./adblock/filterListManager');
 const { attachAdBlockToSession } = require('./adblock/sessionBridge');
 const { attachDownloadsToSession } = require('./downloads');
 const { attachPermissionsToSession } = require('./permissions');
-const { registerBoldScheme, registerBoldProtocolHandler } = require('./internalPages');
+const { registerBoldScheme, registerBoldProtocolHandlerForSession } = require('./internalPages');
 
 const RESOURCES_DIR = path.join(__dirname, '..', '..', 'resources');
 
@@ -34,13 +35,65 @@ function getFilterListManager() {
     filterListManager = new FilterListManager({
       userDataDir: app.getPath('userData'),
       lists: [
-        // Placeholder — point at a real, licensed, maintained filter list
-        // before shipping. See FILTERS.md.
-        { id: 'primary', url: 'https://example-filterlist.invalid/list.txt' },
+        // Real, actively maintained lists — chosen so both the
+        // hand-rolled AdBlockEngine (which just ignores syntax it
+        // doesn't understand) and the Brave adblock-rust engine (which
+        // understands the full syntax, including YouTube-targeted
+        // network/scriptlet rules these lists ship) get real rules to
+        // work with, rather than the tiny bundled starter list.
+        // NOTE: fetching these requires network access at runtime,
+        // which this development environment doesn't have — never
+        // actually verified end-to-end here. See FILTERS.md.
+        { id: 'easylist', url: 'https://easylist.to/easylist/easylist.txt' },
+        { id: 'easyprivacy', url: 'https://easylist.to/easylist/easyprivacy.txt' },
       ],
     });
   }
   return filterListManager;
+}
+
+// Brave adblock-rust engines are more expensive to build than the
+// hand-rolled engine (real EasyList-sized rule sets, native parsing), so
+// unlike setupAdBlockForProfile/setupCosmeticForProfile (which currently
+// run fresh per window), this is cached per profile object and only
+// rebuilt when the filter-list cache changes (see the adblock:updateLists
+// IPC handler). getNormalProfile() returns the same object for every
+// normal window, so this naturally shares one build across them;
+// Incognito profiles are distinct objects per window, so each gets its
+// own — never shared with the normal profile's engine or cache.
+const braveEnginesByProfile = new WeakMap();
+
+function setupBraveEngineForProfile(profile) {
+  if (braveEnginesByProfile.has(profile)) {
+    return braveEnginesByProfile.get(profile);
+  }
+  if (!braveEngine.isAvailable()) {
+    braveEnginesByProfile.set(profile, null);
+    return null;
+  }
+  const text = getFilterListManager().loadCachedText();
+  if (!text) {
+    // Nothing fetched yet (first run, before any successful download —
+    // see "Update filter lists now" in Settings). Leave null; the
+    // hand-rolled engine + bundled starter list already loaded into
+    // `adblock`/`cosmetic` still provides baseline blocking meanwhile.
+    braveEnginesByProfile.set(profile, null);
+    return null;
+  }
+  const engine = braveEngine.buildEngine(text);
+  if (!engine) {
+    console.warn(
+      'Brave adblock-rust engine unavailable or failed to build; falling back to the built-in engine.',
+      braveEngine.getLoadError()
+    );
+  }
+  braveEnginesByProfile.set(profile, engine);
+  return engine;
+}
+
+function rebuildBraveEngineForProfile(profile) {
+  braveEnginesByProfile.delete(profile);
+  return setupBraveEngineForProfile(profile);
 }
 
 function setupAdBlockForProfile(profile) {
@@ -58,7 +111,6 @@ function setupAdBlockForProfile(profile) {
     }
   }
 
-  attachAdBlockToSession(profile.ses, engine);
   return engine;
 }
 
@@ -93,8 +145,11 @@ function promptUserForPermission(origin, permission, label, requestingWebContent
 
 function createWindow({ incognito = false } = {}) {
   const profile = incognito ? createIncognitoProfile() : getNormalProfile(app.getPath('userData'));
+  registerBoldProtocolHandlerForSession(profile.ses); // must happen before any tab loads bold://
   const adblock = setupAdBlockForProfile(profile);
   const cosmetic = setupCosmeticForProfile();
+  const brave = { get: () => setupBraveEngineForProfile(profile) };
+  attachAdBlockToSession(profile.ses, adblock, brave);
 
   attachPermissionsToSession(profile.ses, profile.permissions, (origin, permission, label, requestingWebContents) =>
     promptUserForPermission(origin, permission, label, requestingWebContents)
@@ -104,6 +159,7 @@ function createWindow({ incognito = false } = {}) {
     width: 1280,
     height: 840,
     title: incognito ? 'Bold Browser — Private' : 'Bold Browser',
+    icon: path.join(RESOURCES_DIR, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'chrome-preload.js'),
       contextIsolation: true,
@@ -137,9 +193,10 @@ function createWindow({ incognito = false } = {}) {
         profile.settings.get('cosmeticFilteringEnabled', true) &&
         adblock.isSiteEnabled(host),
     },
+    brave,
   });
 
-  windows.set(win.id, { win, tabManager, profile, adblock, cosmetic, incognito });
+  windows.set(win.id, { win, tabManager, profile, adblock, cosmetic, brave, incognito });
   downloadsByWindow.set(win.id, []);
 
   win.webContents.on('did-finish-load', () => {
@@ -263,6 +320,16 @@ function registerIpcHandlers() {
       } catch (err) {
         return { ok: false, error: String(err) };
       }
+      // Rebuild the Brave engine for every profile currently in use
+      // (not just this window's) so a list update takes effect
+      // everywhere without needing a restart.
+      const rebuiltProfiles = new Set();
+      for (const other of windows.values()) {
+        if (!rebuiltProfiles.has(other.profile)) {
+          rebuiltProfiles.add(other.profile);
+          rebuildBraveEngineForProfile(other.profile);
+        }
+      }
     }
     return { ok: true, results, status: flm.getStatus() };
   });
@@ -284,7 +351,17 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('settings:set', (e, key, value) => {
     if (!isTrustedSender(e)) return;
-    windowEntryFor(e)?.profile.settings.set(key, value);
+    const entry = windowEntryFor(e);
+    if (!entry) return;
+    entry.profile.settings.set(key, value);
+    // Push the change to every window sharing this profile (e.g. the
+    // toolbar's own theme needs to update live when changed from a
+    // bold://settings tab, which is a different webContents entirely).
+    for (const other of windows.values()) {
+      if (other.profile === entry.profile && !other.win.isDestroyed()) {
+        other.win.webContents.send('settings:update', { key, value });
+      }
+    }
   });
 
   // Permissions (Phase 14) — settings-page-only surface.
@@ -336,7 +413,7 @@ function safeHost(url) {
 }
 
 app.whenReady().then(() => {
-  registerBoldProtocolHandler();
+  registerBoldProtocolHandlerForSession(session.defaultSession);
   registerIpcHandlers();
   createWindow();
 
