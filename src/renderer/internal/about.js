@@ -2,7 +2,10 @@
 
 async function render() {
   const settings = await window.boldInternal.getSettings();
-  document.documentElement.setAttribute('data-theme', settings.theme === 'dark' ? 'dark' : 'light');
+  const isDark = settings.theme === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const wordmark = document.getElementById('wordmark');
+  if (wordmark) wordmark.src = isDark ? 'logo-wordmark-dark.png' : 'logo-wordmark.png';
 
   const info = await window.boldInternal.getAppInfo();
   const dl = document.getElementById('info');

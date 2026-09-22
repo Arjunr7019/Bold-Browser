@@ -218,6 +218,14 @@ function createWindow({ incognito = false } = {}) {
 function registerShortcuts(win, tabManager) {
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
+
+    // F12 has no modifier — check it before the ctrlOrCmd-only checks below.
+    if (input.key === 'F12') {
+      const active = tabManager.activeTab();
+      if (active) tabManager.toggleDevTools(active.id);
+      return;
+    }
+
     const ctrlOrCmd = input.control || input.meta;
     if (!ctrlOrCmd) return;
 
@@ -229,6 +237,9 @@ function registerShortcuts(win, tabManager) {
       if (active) tabManager.closeTab(active.id);
     } else if (key === 't' && input.shift) {
       tabManager.reopenClosedTab();
+    } else if (key === 'i' && input.shift) {
+      const active = tabManager.activeTab();
+      if (active) tabManager.toggleDevTools(active.id);
     } else if (key === 'l') {
       win.webContents.send('focus-address-bar');
     } else if (key === 'r') {
@@ -280,6 +291,7 @@ function registerIpcHandlers() {
   ipcMain.handle('nav:forward', (e, id) => windowEntryFor(e)?.tabManager.goForward(id));
   ipcMain.handle('nav:reload', (e, id) => windowEntryFor(e)?.tabManager.reload(id));
   ipcMain.handle('nav:stop', (e, id) => windowEntryFor(e)?.tabManager.stop(id));
+  ipcMain.handle('nav:toggleDevTools', (e, id) => windowEntryFor(e)?.tabManager.toggleDevTools(id));
 
   ipcMain.handle('window:new', () => createWindow({ incognito: false }));
   ipcMain.handle('window:newIncognito', () => createWindow({ incognito: true }));

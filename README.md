@@ -108,6 +108,25 @@ logos, or trademarks are used.
 
 ## Fixed since the last round
 
+- **Dark-mode logo**: the toolbar mark and the About page wordmark now
+  swap to the light-gray transparent variants automatically when the
+  theme is dark (`renderer.js`/`about.js`'s `applyTheme`), instead of
+  showing the dark-navy versions against a dark background.
+- **No way to actually inspect a page**: there was no DevTools access
+  anywhere in the app — a real gap on its own, and specifically the
+  thing needed to diagnose "YouTube ads still playing" reports rather
+  than guessing. Added **F12** / **Ctrl+Shift+I** (and
+  `tabManager.js`'s `toggleDevTools`, reachable via IPC too) to open
+  DevTools, detached, for the active tab.
+- **YouTube ad detection was a black box**: `youtubeAdSkip.js` now logs
+  observable `[BoldAdSkip]`-prefixed state transitions to the console
+  (script injected, ad detected, action taken, ad cleared) instead of
+  running silently, and checks several redundant signals for "an ad is
+  showing" instead of two specific class names — more resilient to any
+  one of them going stale when YouTube updates its markup, and, more
+  importantly, now diagnosable when it does. See `FILTERS.md`'s new
+  "Diagnosing ads are still playing" section for exactly how to read the
+  console output and what each case means.
 - **`npm install` failing entirely because `adblock-rs` couldn't
   compile**: confirmed in practice — no prebuilt binary matched, and the
   fallback source build needs `cargo` (Rust), which isn't installed by

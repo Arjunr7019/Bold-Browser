@@ -361,6 +361,23 @@ class TabManager {
     if (tab) tab.view.webContents.stop();
   }
 
+  /** Opens/closes DevTools for a tab, detached (its own window) so it
+   * doesn't fight the fixed WebContentsView layout used for the tab
+   * content itself. Essential for diagnosing exactly the kind of "a
+   * site-specific script stopped matching the live DOM" issue described
+   * in FILTERS.md — lets you actually inspect what's on the page instead
+   * of guessing. */
+  toggleDevTools(id) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const wc = tab.view.webContents;
+    if (wc.isDevToolsOpened()) {
+      wc.closeDevTools();
+    } else {
+      wc.openDevTools({ mode: 'detach' });
+    }
+  }
+
   activeTab() {
     return this.activeId ? this.tabs.get(this.activeId) : null;
   }

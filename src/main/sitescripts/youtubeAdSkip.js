@@ -64,29 +64,69 @@ ytd-enforcement-message-view-model {
 `;
 
 // Runs in the page's own JS context (see tabManager.js's use of
-// executeJavaScript). Polls the player for its built-in "an ad is
-// showing" state and either clicks the existing skip button or seeks
-// the ad to its own end — it never blocks or rewrites any network
-// request, so regular video playback is unaffected.
+// executeJavaScript). Polls for several independent, redundant signals
+// that an ad is currently showing (rather than a single class name) —
+// YouTube changes its class names periodically, and no single selector
+// can be trusted to keep matching indefinitely; OR-ing several plausible
+// ones together is more resilient to any one of them going stale. Logs
+// to the console (prefixed "[BoldAdSkip]") on state transitions only
+// (not every poll), specifically so this is debuggable from DevTools —
+// see FILTERS.md and the toggleDevTools shortcut (F12 / Ctrl+Shift+I) —
+// rather than a silent black box when YouTube's markup inevitably drifts
+// from what's hardcoded below.
 const YOUTUBE_AD_SKIP_JS = `
 (function () {
   if (window.__boldAdSkipActive) return;
   window.__boldAdSkipActive = true;
 
+  var log = function (msg) { try { console.log('[BoldAdSkip] ' + msg); } catch (e) {} };
+  log('active on ' + location.href);
+
+  var wasAdShowing = false;
+
+  function detectAdShowing() {
+    var player = document.querySelector('.html5-video-player, #movie_player, ytd-player');
+    if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
+      return true;
+    }
+    // Redundant signals, independent of the player's own class names —
+    // any one of these existing is itself a strong sign an ad is up.
+    if (document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-instream-info')) return true;
+    if (document.querySelector('.ytp-ad-skip-button-container, .ytp-ad-skip-button-slot')) return true;
+    if (document.querySelector('.ytp-ad-duration-remaining, .ytp-ad-text')) return true;
+    return false;
+  }
+
+  function findSkipButton() {
+    var candidates = document.querySelectorAll(
+      '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, ' +
+      '.ytp-ad-skip-button-slot button, [class*="skip-button"][role="button"]'
+    );
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el && el.offsetParent !== null) return el; // visible (not display:none) only
+    }
+    return null;
+  }
+
   function tick() {
     try {
-      var player = document.querySelector('.html5-video-player');
-      if (!player) return;
+      var adShowing = detectAdShowing();
 
-      var adShowing = player.classList.contains('ad-showing') ||
-                      player.classList.contains('ad-interrupting');
+      if (adShowing && !wasAdShowing) {
+        log('ad detected, attempting skip');
+      }
+      if (!adShowing && wasAdShowing) {
+        log('ad cleared');
+      }
+      wasAdShowing = adShowing;
+
       if (!adShowing) return;
 
-      var skipButton = document.querySelector(
-        '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern'
-      );
+      var skipButton = findSkipButton();
       if (skipButton) {
         skipButton.click();
+        log('clicked skip button');
         return;
       }
 
@@ -98,6 +138,7 @@ const YOUTUBE_AD_SKIP_JS = `
       if (video && isFinite(video.duration) && video.duration > 0) {
         video.currentTime = video.duration;
         video.muted = true;
+        log('no skip button yet, seeked ad to end');
       }
 
       var overlayClose = document.querySelector('.ytp-ad-overlay-close-button');
@@ -105,6 +146,7 @@ const YOUTUBE_AD_SKIP_JS = `
     } catch (err) {
       // YouTube's markup changes over time — a selector miss should
       // never throw and break the page's own script execution.
+      log('tick error: ' + (err && err.message));
     }
   }
 

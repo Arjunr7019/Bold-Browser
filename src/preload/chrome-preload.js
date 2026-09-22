@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   goForward: (id) => ipcRenderer.invoke('nav:forward', id),
   reload: (id) => ipcRenderer.invoke('nav:reload', id),
   stop: (id) => ipcRenderer.invoke('nav:stop', id),
+  toggleDevTools: (id) => ipcRenderer.invoke('nav:toggleDevTools', id),
 
   // Windows
   newWindow: () => ipcRenderer.invoke('window:new'),

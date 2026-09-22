@@ -77,6 +77,31 @@ update, silently making this feature a no-op until the selectors are
 refreshed. It also can't do anything about server-side measures YouTube
 may take against ad-blocking detection generally.
 
+**Diagnosing "ads are still playing":** the detection logic uses several
+redundant signals (not just one class name) specifically because of the
+above, but if YouTube changes enough of its markup at once, all of them
+can still go stale simultaneously. This is observable, not a black box:
+open DevTools on the YouTube tab (**F12**, or **Ctrl+Shift+I**, or the
+toolbar's DevTools control — `tabManager.js`'s `toggleDevTools`) and
+check the Console for lines prefixed `[BoldAdSkip]`:
+- `active on <url>` on page load confirms the script actually injected
+  (if you never see this, the problem is upstream of detection — check
+  Settings → Ad blocking → "Skip in-player YouTube video ads" is on,
+  and that ad blocking isn't disabled for youtube.com specifically via
+  the Shields panel).
+- `ad detected, attempting skip` / `clicked skip button` / `no skip
+  button yet, seeked ad to end` confirm detection IS firing and taking
+  action — if ads still visibly play despite these appearing, the issue
+  is likely that YouTube served a different ad delivery path than this
+  handles (e.g. a mid-roll variant), not that detection failed.
+- If NEITHER the `active on` line nor any ad-related line ever appears
+  while an ad is actually on screen, that's the actual "selectors are
+  stale" case — the fix is updating the selectors in
+  `sitescripts/youtubeAdSkip.js`'s `detectAdShowing()`/`findSkipButton()`
+  against YouTube's current live markup (inspect the ad player's actual
+  class names in DevTools' Elements panel while an ad is showing, and
+  swap them in).
+
 ## Brave adblock-rust engine (`src/main/adblock/braveEngine.js`) — optional, preferred when available
 
 The two engines above are hand-rolled and deliberately support only a

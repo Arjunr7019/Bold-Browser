@@ -24,7 +24,10 @@ const btnPermissionBlock = document.getElementById('btnPermissionBlock');
 let latestState = { activeId: null, tabs: [] };
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  const isDark = theme === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const brandMark = document.getElementById('brandMark');
+  if (brandMark) brandMark.src = isDark ? 'assets/logo-mark-dark.png' : 'assets/logo-mark.png';
 }
 
 window.boldBrowser.getSettings().then((settings) => applyTheme(settings.theme));
