@@ -2,7 +2,8 @@
 
 const path = require('path');
 const { session } = require('electron');
-const { JsonStore, HistoryStore, BookmarkStore, PermissionStore } = require('./store');
+const { JsonStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore } = require('./store');
+const { ExtensionManager } = require('./extensions');
 
 // Defaults for every setting exposed on the Settings page (Phase 17).
 // Shared by both persistent and in-memory (incognito) profiles so the two
@@ -54,6 +55,8 @@ class BrowserProfile {
       this.history = new HistoryStore(path.join(userDataDir, 'history.json'));
       this.bookmarks = new BookmarkStore(path.join(userDataDir, 'bookmarks.json'));
       this.permissions = new PermissionStore(path.join(userDataDir, 'permissions.json'));
+      this.extensionsStore = new ExtensionStore(path.join(userDataDir, 'extensions.json'));
+      this.extensions = new ExtensionManager(this.ses, this.extensionsStore);
     } else {
       // In-memory only, never touches disk, discarded on window close.
       this.settings = new (class {
@@ -85,6 +88,15 @@ class BrowserProfile {
           return Object.values(this._entries);
         },
       };
+      // Extensions are deliberately NOT available in Incognito: Electron
+      // itself throws if you call loadExtension() on an in-memory
+      // session ("Loading extensions into in-memory (non-persistent)
+      // sessions is not supported"), so this isn't a missing feature to
+      // add later — it's a hard Electron restriction. `null` here (not a
+      // stub object) so callers must explicitly handle "no extensions in
+      // this profile" rather than silently no-op against a fake API.
+      this.extensionsStore = null;
+      this.extensions = null;
     }
   }
 }

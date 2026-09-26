@@ -78,6 +78,17 @@ logos, or trademarks are used.
   "⚠️ Unverified" section in `FILTERS.md` before assuming it works,
   and run `npm install` with network access + check the `postinstall`
   (`@electron/rebuild`) step succeeded.
+- **Extensions** (`bold://extensions`, `src/main/extensions.js`): loads
+  real Chrome extensions using Electron's actual extension API — but
+  **unpacked only, no Chrome Web Store** (that's a deliberate Electron/
+  Google limitation, not a gap here — see `EXTENSIONS.md` for why and
+  for the legitimate ways to get an extension's unpacked files). Full
+  management page (load/enable/disable/remove/errors), persisted across
+  restarts, toolbar icon strip with popup support, puzzle-piece menu
+  button. Not available in Incognito (Electron itself refuses this, not
+  a choice made here). Same "unverified in this offline environment"
+  caveat as the Brave engine — see `EXTENSIONS.md`'s "⚠️ Unverified"
+  section.
 
 ## What's NOT implemented yet
 
@@ -105,9 +116,47 @@ logos, or trademarks are used.
   wired correctly against the published API as far as static review can
   confirm, but "does `npm install` actually succeed and does ad blocking
   visibly improve" has not been observed. See `FILTERS.md`.
+- Chrome Web Store browsing/install (deliberately not attempted — see
+  `EXTENSIONS.md`), `.crx` extraction, badge text, context menu items,
+  `chrome.action.onClicked` for extensions without a declared popup,
+  options-page UI, and update checking for extensions.
 
 ## Fixed since the last round
 
+- **Toolbar/tab strip still showing during video fullscreen**: our tab
+  content is a `WebContentsView` manually positioned below the toolbar
+  (`tabManager.js`'s `_layoutActiveView`) rather than the window's own
+  top-level content, so — unlike a plain single-webContents Electron
+  app — nothing made the chrome hide automatically when a page (e.g.
+  YouTube's player) requested HTML5 fullscreen; that wiring never
+  existed. Added `enter-html-full-screen`/`leave-html-full-screen`
+  handling per tab: the active tab's view now expands to cover the
+  entire window (hiding the toolbar/tab strip beneath it) and the
+  window itself goes OS-fullscreen, both cleanly reverted on exit —
+  including switching tabs or closing the fullscreen tab mid-fullscreen,
+  which now exits it properly instead of leaving the window stuck.
+- **Extensions support (new)**: `bold://extensions` plus toolbar
+  integration — this is a new feature, not a fix, but noted here for
+  the running history. See the "What's implemented" entry above and
+  `EXTENSIONS.md` for the full picture, especially the "no Chrome Web
+  Store" boundary and the unverified/no-live-testing caveat.
+- **Taskbar/app icon invisible**: the icon was the transparent-background
+  navy tiger mark with no fill — on a dark taskbar this is dark-on-dark
+  and nearly disappears. Rebuilt `resources/icons/icon.ico`/`icon.png`
+  with a solid navy rounded-square background and the light tiger mark
+  on top, matching how every other icon in a taskbar actually looks
+  (filled, not just a bare transparent glyph).
+- **New-tab button location**: moved from the toolbar row into the tab
+  strip itself, to the right of the tabs (`index.html`'s `.tabstrip-btn`)
+  — matches standard browser convention instead of living in the
+  address-bar row.
+- **New tabs opened example.com instead of Google**: the "+" button,
+  Ctrl+T, and the `tabs:new` IPC default all used a hardcoded
+  `https://example.com`. Introduced `DEFAULT_NEW_TAB_URL` in
+  `tabManager.js` (now `https://www.google.com/`) and pointed all three
+  at it. Left the separate, already-configurable `homepage` Settings
+  value alone — that still controls the first tab at app startup, not
+  new-tab clicks.
 - **Dark-mode logo**: the toolbar mark and the About page wordmark now
   swap to the light-gray transparent variants automatically when the
   theme is dark (`renderer.js`/`about.js`'s `applyTheme`), instead of
@@ -211,10 +260,11 @@ under Settings → Appearance.
 npm test
 ```
 
-Runs all engines' regression suites headless (43 tests total: 18 for the
+Runs all engines' regression suites headless (50 tests total: 18 for the
 network `AdBlockEngine`, 14 for the `CosmeticFilterEngine`, 3 for the
 YouTube ad-skip hostname matching, 8 for the Brave-engine wrapper's pure
-helpers and its fallback behavior when the native module isn't loaded —
+helpers and its fallback behavior when the native module isn't loaded,
+7 for the extensions manifest-parsing helpers (`popupUrlFor`/`iconUrlFor`) —
 no Electron/Chromium required to run any of them, same "testable without
 launching Chromium" property as the CEF sibling project's `IFilterEngine`).
 The Brave-engine tests exercise the real "not available" path in this

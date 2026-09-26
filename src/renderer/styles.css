@@ -60,9 +60,35 @@ html, body {
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
   height: 100%;
 }
+
+.tabstrip-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  opacity: 0.7;
+}
+
+.tabstrip-btn {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tabstrip-btn:hover { background: var(--bg-hover); }
 
 .tab {
   display: flex;
@@ -118,6 +144,28 @@ html, body {
   outline: none;
 }
 #addressBar:focus { border-color: var(--accent); }
+
+#extensionIcons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.ext-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 15px;
+}
+.ext-icon-btn:hover { background: var(--bg-hover); }
+.ext-icon-btn img { width: 18px; height: 18px; object-fit: contain; }
 
 .panel {
   position: absolute;

@@ -13,6 +13,7 @@ const INTERNAL_DIR = path.join(__dirname, '..', 'renderer', 'internal');
 const PAGES = {
   settings: 'settings.html',
   about: 'about.html',
+  extensions: 'extensions.html',
 };
 
 const MIME_TYPES = {

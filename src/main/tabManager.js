@@ -9,6 +9,13 @@ const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (r
 const TAB_PRELOAD = path.join(__dirname, '..', 'preload', 'tab-preload.js');
 const INTERNAL_PRELOAD = path.join(__dirname, '..', 'preload', 'internal-preload.js');
 
+// Default URL for a freshly created tab that wasn't given an explicit
+// destination (the "+" button, Ctrl+T, a new-tab IPC call with no url).
+// This is deliberately separate from the "homepage" Settings value,
+// which controls the *first* tab on app startup and stays
+// user-configurable there — see main.js's createWindow.
+const DEFAULT_NEW_TAB_URL = 'https://www.google.com/';
+
 function isBoldUrl(url) {
   return typeof url === 'string' && url.startsWith('bold://');
 }
@@ -40,14 +47,32 @@ class TabManager {
     this._nextId = 1;
     this._closedStack = []; // for reopen-closed-tab
 
+    // Which tab (if any) currently has an element in HTML5 fullscreen
+    // (e.g. a YouTube video's fullscreen button) — see _wireEvents'
+    // enter-html-full-screen/leave-html-full-screen handlers and
+    // _layoutActiveView below. Only one tab can be in this state at a
+    // time in practice (only the active tab is visible/interactive).
+    this._htmlFullscreenTabId = null;
+
     this.win.on('resize', () => this._layoutActiveView());
+
+    // Safety net: if the OS-level window somehow leaves fullscreen
+    // without the page's own fullscreen-exit event having fired first
+    // (e.g. an external window-manager action), don't leave the tab
+    // layout stuck thinking it's still fullscreen.
+    this.win.on('leave-full-screen', () => {
+      if (this._htmlFullscreenTabId !== null) {
+        this._htmlFullscreenTabId = null;
+        this._layoutActiveView();
+      }
+    });
   }
 
   _newId() {
     return `t${this._nextId++}`;
   }
 
-  createTab(url = 'https://example.com', { pinned = false, activate = true } = {}) {
+  createTab(url = DEFAULT_NEW_TAB_URL, { pinned = false, activate = true } = {}) {
     const id = this._newId();
     const view = new WebContentsView({
       webPreferences: {
@@ -126,6 +151,31 @@ class TabManager {
       const html = errorPageHtml(validatedURL, errorDescription, errorCode);
       wc.loadURL('data:text/html,' + encodeURIComponent(html));
       this._emit();
+    });
+
+    // HTML5 Fullscreen API (a page's own "fullscreen" button — e.g.
+    // YouTube's player control, not our own tabstrip/toolbar). Electron
+    // fires these per-webContents based on the page's actual DOM
+    // fullscreen state, regardless of how it was triggered (button
+    // click, Esc key, script call) — so this one pair of listeners
+    // covers every exit path, not just the button.
+    //
+    // Our tab content is a WebContentsView manually positioned below the
+    // toolbar (see _layoutActiveView) rather than the window's own
+    // top-level content, so — unlike a plain single-webContents Electron
+    // app — nothing makes the toolbar/tab strip hide automatically when
+    // a page goes fullscreen. That's what was missing: this is the fix.
+    wc.on('enter-html-full-screen', () => {
+      this._htmlFullscreenTabId = tab.id;
+      if (!this.win.isFullScreen()) this.win.setFullScreen(true);
+      this._layoutActiveView();
+    });
+    wc.on('leave-html-full-screen', () => {
+      if (this._htmlFullscreenTabId === tab.id) {
+        this._htmlFullscreenTabId = null;
+      }
+      if (this.win.isFullScreen()) this.win.setFullScreen(false);
+      this._layoutActiveView();
     });
 
     // Cosmetic filtering (Phase 8): applied at dom-ready, isolated from
@@ -249,6 +299,22 @@ class TabManager {
   activateTab(id) {
     const tab = this.tabs.get(id);
     if (!tab) return;
+
+    // Don't leave the window stuck in fullscreen while showing a
+    // different tab than the one that actually requested it (e.g.
+    // Ctrl+Tab away from a fullscreen video). Ask the page itself to
+    // exit — that fires our leave-html-full-screen listener, which does
+    // the actual state cleanup and un-fullscreens the window, in one
+    // place rather than duplicated here.
+    if (this._htmlFullscreenTabId && this._htmlFullscreenTabId !== id) {
+      const fsTab = this.tabs.get(this._htmlFullscreenTabId);
+      if (fsTab) {
+        fsTab.view.webContents
+          .executeJavaScript('document.exitFullscreen().catch(() => {})')
+          .catch(() => {});
+      }
+    }
+
     if (this.activeId && this.tabs.has(this.activeId)) {
       this.win.contentView.removeChildView(this.tabs.get(this.activeId).view);
     }
@@ -263,6 +329,19 @@ class TabManager {
     const tab = this.tabs.get(this.activeId);
     if (!tab) return;
     const bounds = this.win.getContentBounds();
+
+    if (this._htmlFullscreenTabId === this.activeId) {
+      // A page in this tab (e.g. YouTube's player) requested HTML5
+      // fullscreen — cover the entire window, including the area where
+      // the toolbar/tab strip normally sit. Those are just painted at
+      // the top of the window's own base content; this view is a child
+      // view stacked above it, so expanding it over that area is what
+      // actually hides them from view (see the enter-html-full-screen
+      // listener in _wireEvents).
+      tab.view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+      return;
+    }
+
     tab.view.setBounds({
       x: 0,
       y: TOOLBAR_HEIGHT,
@@ -277,6 +356,14 @@ class TabManager {
 
     this._closedStack.push({ url: tab.url, pinned: tab.pinned });
     if (this._closedStack.length > 20) this._closedStack.shift();
+
+    if (this._htmlFullscreenTabId === id) {
+      // The tab being closed was the one in fullscreen — the webContents
+      // is about to be destroyed, so leave-html-full-screen may never
+      // fire for it. Clean up directly rather than relying on that event.
+      this._htmlFullscreenTabId = null;
+      if (this.win.isFullScreen()) this.win.setFullScreen(false);
+    }
 
     if (this.activeId === id) {
       this.win.contentView.removeChildView(tab.view);
@@ -432,4 +519,4 @@ function errorPageHtml(url, description, code) {
   </body></html>`;
 }
 
-module.exports = { TabManager, normalizeUrlOrSearch };
+module.exports = { TabManager, normalizeUrlOrSearch, DEFAULT_NEW_TAB_URL };

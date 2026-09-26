@@ -51,6 +51,10 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   // Downloads
   getDownloads: () => ipcRenderer.invoke('downloads:get'),
 
+  // Extensions (toolbar icon strip — full management lives at bold://extensions)
+  getExtensions: () => ipcRenderer.invoke('extensions:list'),
+  openExtensionPopup: (extensionId) => ipcRenderer.invoke('extensions:openPopup', extensionId),
+
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSetting: (key, value) => ipcRenderer.invoke('settings:set', key, value),
@@ -59,4 +63,5 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   onTabsUpdate: (cb) => ipcRenderer.on('tabs:update', (_e, state) => cb(state)),
   onDownloadUpdate: (cb) => ipcRenderer.on('downloads:update', (_e, record) => cb(record)),
   onSettingsUpdate: (cb) => ipcRenderer.on('settings:update', (_e, payload) => cb(payload)),
+  onExtensionsUpdate: (cb) => ipcRenderer.on('extensions:update', () => cb()),
 });

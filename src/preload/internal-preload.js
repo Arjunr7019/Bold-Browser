@@ -30,6 +30,13 @@ if (location.protocol === 'bold:') {
     // Privacy / data
     clearBrowsingData: (options) => ipcRenderer.invoke('browsingData:clear', options),
 
+    // Extensions
+    getExtensions: () => ipcRenderer.invoke('extensions:list'),
+    addUnpackedExtension: () => ipcRenderer.invoke('extensions:addUnpacked'),
+    setExtensionEnabled: (extensionPath, enabled) => ipcRenderer.invoke('extensions:setEnabled', extensionPath, enabled),
+    removeExtension: (extensionPath) => ipcRenderer.invoke('extensions:remove', extensionPath),
+    openExtensionPopup: (extensionId) => ipcRenderer.invoke('extensions:openPopup', extensionId),
+
     // About
     getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
   });

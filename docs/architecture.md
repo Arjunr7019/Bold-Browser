@@ -10,10 +10,13 @@ Main process (Node.js, privileged — src/main/)
  ├─ main.js            — app lifecycle, window creation, IPC handlers
  ├─ tabManager.js       — tab state + WebContentsView lifecycle (per window)
  ├─ profile.js          — normal vs incognito session partitions
- ├─ store.js            — JSON-backed settings/history/bookmarks/permissions
+ ├─ store.js            — JSON-backed settings/history/bookmarks/permissions/extensions
  ├─ downloads.js         — safe download handling
  ├─ permissions.js       — permission prompt routing + remembered decisions
- ├─ internalPages.js     — bold:// privileged scheme (settings, about)
+ ├─ internalPages.js     — bold:// privileged scheme (settings, about, extensions)
+ ├─ extensions.js        — ExtensionManager: wraps Electron's real unpacked-
+ │                          extension API (load/enable/disable/remove,
+ │                          persisted across restarts) — see EXTENSIONS.md
  ├─ adblock/
  │   ├─ engine.js          — pure AdBlockEngine (network), no Electron dependency
  │   ├─ cosmeticEngine.js  — pure CosmeticFilterEngine (element hiding), isolated from engine.js
@@ -58,7 +61,7 @@ mirrors the CEF/C++ sibling project's `IFilterEngine` contract on
 purpose, so:
 
 - Both are unit-testable with plain `node --test`, no app launch needed
-  (43 tests total, see `test/`).
+  (50 tests total, see `test/`).
 - The blocking/hiding logic could be relocated (e.g. into a native
   module, or ported to the CEF version) without touching Electron-specific
   code.
@@ -113,6 +116,28 @@ reasoning, and `SECURITY.md` for why this doesn't weaken the
 CSS-only guarantee documented for `cosmeticEngine.js` — that guarantee
 still holds; this is a separate, explicitly-labeled feature living
 outside `adblock/` entirely.
+
+## Extensions (`extensions.js`, `bold://extensions`)
+
+Wraps Electron's actual documented extension-loading API
+(`session.extensions.loadExtension` / the older flat
+`session.loadExtension`, tried in that order — see `ExtensionManager._api()`)
+rather than anything custom. Full picture, including what's scoped out
+and the same "unverified in this environment" honesty note as the Brave
+engine, lives in `EXTENSIONS.md` — the short version architecturally:
+
+- `ExtensionStore` (in `store.js`) persists the list of extension folder
+  paths + enabled state per profile, since Electron itself forgets
+  loaded extensions on every restart.
+- `ExtensionManager` (in `extensions.js`) is the only file that calls
+  Electron's extension API directly — `main.js`'s IPC handlers and the
+  `bold://extensions` page both go through it, never around it.
+- Only the persistent normal profile gets one; `profile.extensions` is
+  `null` for Incognito, enforced structurally (not just a UI toggle) —
+  see `profile.js` and `EXTENSIONS.md`'s Incognito note.
+- The toolbar's extension icon strip and `openExtensionPopupWindow` (in
+  `main.js`) are additive UI on top of `ExtensionManager` — removing
+  them wouldn't affect the underlying load/persist mechanism.
 
 ## bold:// scheme
 

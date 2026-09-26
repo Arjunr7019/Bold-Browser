@@ -46,6 +46,28 @@
 - `webview` attachment is denied app-wide.
 - Filter-list updates use validate -> write-temp -> atomic-rename; a bad
   download never overwrites a working filter database.
+- **Extensions are a distinct, much broader trust boundary than anything
+  else in this app** — loading one means running its code with real
+  capabilities in the browsing session, same as installing any browser
+  extension anywhere. See `EXTENSIONS.md` for the full picture; the
+  points that matter here:
+  - Only the persistent normal profile can load extensions —
+    `profile.extensions` is `null` for Incognito (Electron itself
+    refuses to load extensions into an in-memory session, so this is
+    enforced by Electron, not just this app's own check).
+  - Extension management (`extensions:addUnpacked`, `setEnabled`,
+    `remove`) goes through the same `isTrustedSender()` gate as
+    settings/permissions — reachable only from the toolbar chrome window
+    or a `bold://` page, never from web content.
+  - Extension popup windows (`openExtensionPopupWindow` in `main.js`)
+    are constructed with `webPreferences.session` set to the profile's
+    own session — the same `contextIsolation`/`sandbox`/no-`nodeIntegration`
+    defaults as every other window in this app, not a looser
+    configuration just because the content is `chrome-extension://`.
+  - This app does not vet, sandbox beyond Electron's own extension
+    sandboxing, or review the contents of any extension you load — that
+    responsibility sits with whoever picks the folder in "Load unpacked
+    extension…".
 
 ## Reporting a vulnerability
 

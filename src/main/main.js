@@ -3,9 +3,9 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
-const { TabManager } = require('./tabManager');
+const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
 const { getNormalProfile, createIncognitoProfile } = require('./profile');
 const { AdBlockEngine } = require('./adblock/engine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
@@ -15,6 +15,7 @@ const { attachAdBlockToSession } = require('./adblock/sessionBridge');
 const { attachDownloadsToSession } = require('./downloads');
 const { attachPermissionsToSession } = require('./permissions');
 const { registerBoldScheme, registerBoldProtocolHandlerForSession } = require('./internalPages');
+const { popupUrlFor } = require('./extensions');
 
 const RESOURCES_DIR = path.join(__dirname, '..', '..', 'resources');
 
@@ -155,9 +156,22 @@ function createWindow({ incognito = false } = {}) {
     promptUserForPermission(origin, permission, label, requestingWebContents)
   );
 
+  // Extensions only exist for the persistent normal profile — see
+  // profile.js's note on why Incognito's profile.extensions is null
+  // (Electron itself refuses to load extensions into an in-memory
+  // session). loadPersisted() is idempotent (guards its own
+  // "already loaded" flag), so calling it once per window that shares
+  // the normal profile singleton is harmless.
+  if (profile.extensions) {
+    profile.extensions.loadPersisted().catch((err) => {
+      console.error('[extensions] loadPersisted failed:', err);
+    });
+  }
+
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
+    autoHideMenuBar: true,
     title: incognito ? 'Bold Browser — Private' : 'Bold Browser',
     icon: path.join(RESOURCES_DIR, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
@@ -202,7 +216,7 @@ function createWindow({ incognito = false } = {}) {
   win.webContents.on('did-finish-load', () => {
     const startupBehavior = profile.settings.get('startupBehavior', 'homepage');
     const homepage = profile.settings.get('homepage', 'https://example.com');
-    tabManager.createTab(startupBehavior === 'homepage' ? homepage : 'https://example.com');
+    tabManager.createTab(startupBehavior === 'homepage' ? homepage : DEFAULT_NEW_TAB_URL);
   });
 
   registerShortcuts(win, tabManager);
@@ -213,6 +227,34 @@ function createWindow({ incognito = false } = {}) {
   });
 
   return win;
+}
+
+/** Opens a small window showing an extension's own popup page
+ * (chrome-extension://<id>/<popup.html>), scoped to the SAME session the
+ * extension was loaded into — extensions are session-scoped in Electron,
+ * so this window's webPreferences.session must match or the
+ * chrome-extension:// URL won't resolve. This is a plain approximation
+ * of Chrome's toolbar popup (fixed size, no anchoring to the click
+ * position) — see EXTENSIONS.md for what's simplified here. */
+function openExtensionPopupWindow(profile, popupUrl, parentWin) {
+  const popupWin = new BrowserWindow({
+    width: 380,
+    height: 560,
+    resizable: true,
+    minimizable: false,
+    maximizable: false,
+    parent: parentWin,
+    autoHideMenuBar: true,
+    webPreferences: {
+      session: profile.ses,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  popupWin.setMenu(null);
+  popupWin.loadURL(popupUrl);
+  return popupWin;
 }
 
 function registerShortcuts(win, tabManager) {
@@ -231,7 +273,7 @@ function registerShortcuts(win, tabManager) {
 
     const key = input.key.toLowerCase();
     if (key === 't' && !input.shift) {
-      tabManager.createTab('https://example.com');
+      tabManager.createTab(DEFAULT_NEW_TAB_URL);
     } else if (key === 'w' && !input.shift) {
       const active = tabManager.activeTab();
       if (active) tabManager.closeTab(active.id);
@@ -277,8 +319,20 @@ function isTrustedSender(event) {
   }
 }
 
+/** Sends an IPC message to every window whose profile === the given one
+ * (e.g. two normal windows sharing the same persistent profile) — same
+ * "changes should be visible everywhere using this profile, not just the
+ * window that made them" pattern already used for settings:update. */
+function broadcastToProfileWindows(profile, channel, payload) {
+  for (const other of windows.values()) {
+    if (other.profile === profile && !other.win.isDestroyed()) {
+      other.win.webContents.send(channel, payload);
+    }
+  }
+}
+
 function registerIpcHandlers() {
-  ipcMain.handle('tabs:new', (e, url) => windowEntryFor(e)?.tabManager.createTab(url || 'https://example.com'));
+  ipcMain.handle('tabs:new', (e, url) => windowEntryFor(e)?.tabManager.createTab(url || DEFAULT_NEW_TAB_URL));
   ipcMain.handle('tabs:close', (e, id) => windowEntryFor(e)?.tabManager.closeTab(id));
   ipcMain.handle('tabs:activate', (e, id) => windowEntryFor(e)?.tabManager.activateTab(id));
   ipcMain.handle('tabs:duplicate', (e, id) => windowEntryFor(e)?.tabManager.duplicateTab(id));
@@ -402,6 +456,75 @@ function registerIpcHandlers() {
     if (history) entry.profile.history.clear();
     if (cache) await entry.profile.ses.clearCache();
     if (cookies) await entry.profile.ses.clearStorageData({ storages: ['cookies'] });
+    return { ok: true };
+  });
+
+  // Extensions — bold://extensions is the management UI (see
+  // internalPages.js); the toolbar's puzzle-piece menu and per-icon
+  // buttons use these same channels. See EXTENSIONS.md for what this
+  // does and doesn't support.
+  ipcMain.handle('extensions:list', (e) => {
+    const entry = windowEntryFor(e);
+    if (!entry) return [];
+    return entry.profile.extensions ? entry.profile.extensions.list() : [];
+  });
+
+  ipcMain.handle('extensions:addUnpacked', async (e) => {
+    if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
+    const entry = windowEntryFor(e);
+    if (!entry) return { ok: false, error: 'no_window' };
+    if (!entry.profile.extensions) {
+      return { ok: false, error: 'Extensions are not available in Incognito windows.' };
+    }
+
+    const result = await dialog.showOpenDialog(entry.win, {
+      title: 'Select an unpacked extension folder (the one containing manifest.json)',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+
+    try {
+      await entry.profile.extensions.addUnpacked(result.filePaths[0]);
+      broadcastToProfileWindows(entry.profile, 'extensions:update');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('extensions:setEnabled', async (e, extensionPath, enabled) => {
+    if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
+    const entry = windowEntryFor(e);
+    if (!entry || !entry.profile.extensions) return { ok: false, error: 'not_available' };
+    try {
+      await entry.profile.extensions.setEnabled(extensionPath, enabled);
+      broadcastToProfileWindows(entry.profile, 'extensions:update');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('extensions:remove', async (e, extensionPath) => {
+    if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
+    const entry = windowEntryFor(e);
+    if (!entry || !entry.profile.extensions) return { ok: false, error: 'not_available' };
+    await entry.profile.extensions.remove(extensionPath);
+    broadcastToProfileWindows(entry.profile, 'extensions:update');
+    return { ok: true };
+  });
+
+  ipcMain.handle('extensions:openPopup', (e, extensionId) => {
+    if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
+    const entry = windowEntryFor(e);
+    if (!entry || !entry.profile.extensions) return { ok: false, error: 'not_available' };
+    const loaded = entry.profile.extensions.getLoadedById(extensionId);
+    if (!loaded) return { ok: false, error: 'extension_not_loaded' };
+    const popupUrl = popupUrlFor(loaded);
+    if (!popupUrl) return { ok: false, error: 'no_popup' };
+    openExtensionPopupWindow(entry.profile, popupUrl, entry.win);
     return { ok: true };
   });
 

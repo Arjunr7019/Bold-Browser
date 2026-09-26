@@ -7,6 +7,8 @@ const btnForward = document.getElementById('btnForward');
 const btnReload = document.getElementById('btnReload');
 const btnShields = document.getElementById('btnShields');
 const btnSettings = document.getElementById('btnSettings');
+const btnExtensions = document.getElementById('btnExtensions');
+const extensionIcons = document.getElementById('extensionIcons');
 const btnNewTab = document.getElementById('btnNewTab');
 const btnNewIncognito = document.getElementById('btnNewIncognito');
 const shieldsPanel = document.getElementById('shieldsPanel');
@@ -78,6 +80,7 @@ window.boldBrowser.onTabsUpdate(render);
 btnNewTab.addEventListener('click', () => window.boldBrowser.newTab());
 btnNewIncognito.addEventListener('click', () => window.boldBrowser.newIncognitoWindow());
 btnSettings.addEventListener('click', () => window.boldBrowser.newTab('bold://settings'));
+btnExtensions.addEventListener('click', () => window.boldBrowser.newTab('bold://extensions'));
 
 btnBack.addEventListener('click', () => {
   if (latestState.activeId) window.boldBrowser.goBack(latestState.activeId);
@@ -161,3 +164,40 @@ function respondToCurrentPermission(decision) {
 
 btnPermissionAllow.addEventListener('click', () => respondToCurrentPermission('granted'));
 btnPermissionBlock.addEventListener('click', () => respondToCurrentPermission('denied'));
+
+// --- Extension icon strip -------------------------------------------
+// Shows a small icon for each currently loaded+enabled extension that
+// declares a popup (see extensions.js's popupUrlFor) — clicking opens
+// that popup. Extensions with no declared popup, or not currently
+// running (disabled/errored), aren't shown here; manage all of them at
+// bold://extensions (the puzzle-piece button).
+async function refreshExtensionIcons() {
+  let extensions = [];
+  try {
+    extensions = await window.boldBrowser.getExtensions();
+  } catch {
+    return;
+  }
+
+  extensionIcons.innerHTML = '';
+  for (const ext of extensions) {
+    if (!ext.running || !ext.popupUrl) continue;
+
+    const btn = document.createElement('button');
+    btn.className = 'ext-icon-btn';
+    btn.title = ext.name || 'Extension';
+    if (ext.iconUrl) {
+      const img = document.createElement('img');
+      img.src = ext.iconUrl;
+      img.alt = '';
+      btn.appendChild(img);
+    } else {
+      btn.textContent = '🧩';
+    }
+    btn.addEventListener('click', () => window.boldBrowser.openExtensionPopup(ext.id));
+    extensionIcons.appendChild(btn);
+  }
+}
+
+refreshExtensionIcons();
+window.boldBrowser.onExtensionsUpdate(refreshExtensionIcons);
