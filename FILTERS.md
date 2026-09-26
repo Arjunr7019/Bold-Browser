@@ -1,215 +1,105 @@
-# Filter Lists
+# Ad blocking
 
-Bold Browser has two independent, isolated filter engines (Phase 8):
+The browser prefers the Brave adblock-rust engine supplied in
+`adblock-rust-master.zip`. Its unmodified source package is pinned in
+`vendor/adblock-rs-0.13.3.tgz`; see `vendor/README.md`.
 
-## Network filtering (`src/main/adblock/engine.js`)
+If the native addon cannot build or load, the browser uses
+`@ghostery/adblocker` with the same complete filter lists. The old limited
+handwritten network parser is retained for its existing tests, but is no longer
+used by the browser. Startup logs and `adblock:getState` report which engine is
+active rather than hiding a native load failure.
 
-Supports a subset of established adblock filter syntax:
+## Filter lists
 
-    ||domain.tld^
-    ||domain.tld^$third-party
-    ||domain.tld^$script,image
-    @@||domain.tld^
-    ! comment
+Full EasyList and EasyPrivacy snapshots from the archive ship in
+`resources/filterlists`. Blocking therefore works on first launch and offline,
+before a download completes. Each list independently uses a valid cached copy
+or its bundled snapshot. See that directory's README for versions and licenses.
 
-`resources/filterlists/starter.txt` is a small, hand-written, illustrative
-bundled fallback used only before the first successful list download —
-it is NOT a maintained blocklist and must not be shipped as if it were
-one.
+The browser refreshes missing/stale lists in the background on startup, then
+checks every 24 hours. Settings can also request a refresh. Downloads follow
+bounded HTTPS redirects, enforce a 30-second deadline and 15 MiB size limit, and
+validate the response before replacing the cache. Failed downloads retain
+working lists; overlapping update requests share one operation. Updates rebuild
+both engines for every open profile.
 
-## Cosmetic filtering (`src/main/adblock/cosmeticEngine.js`)
+Network filtering runs in each normal/private session. It uses the requesting
+frame as the rule source, and the top-level page for site switches and counters.
+Normal windows share their engine, switches, and statistics; private profiles
+remain separate. Both native and fallback paths honor global/site switches.
+Reload the page after changing protection to re-fetch previously blocked assets.
 
-A separate rule syntax, separate data, separate engine — deliberately not
-sharing code or data with network filtering:
+## Building the supplied Rust addon
 
-    ##selector              (hide on every site)
-    domain.tld##selector    (hide only on domain.tld + subdomains)
-    domain.tld#@#selector   (exception)
-    ! comment
+The archive pins Rust 1.98 via `rust-toolchain.toml`. A compatible Rust toolchain
+and native linker are prerequisites. On Windows, use Visual Studio Build Tools
+with the C++ workload and Windows SDK. Then run:
 
-Only ever produces CSS (`selector { display: none !important; }`) —
-never JavaScript. `isPlausibleSelector()` rejects any rule containing
-`{`, `}`, `<`, or `>` before it's added to the engine, so a corrupted or
-malicious list can't smuggle in anything other than a hide rule.
-`resources/filterlists/cosmetic-starter.txt` is the same kind of
-small illustrative bundled fallback as the network starter list — not a
-maintained list.
+```sh
+npm install --include=optional
+npm rebuild adblock-rs
+node scripts/postinstall.js
+```
 
-## YouTube in-player video-ad skipping (`src/main/sitescripts/youtubeAdSkip.js`)
+If npm previously omitted the optional package, install it again after setting
+up the toolchain. The postinstall self-test prints whether native blocking works.
 
-Neither engine above can touch YouTube's actual in-player video ads —
-they're served from the same `googlevideo.com` player/CDN paths as
-regular video, so there's no domain or selector that tells them apart
-without breaking playback (see the network-filtering note earlier in
-this file). Reaching them at all requires watching the player's own
-"an ad is showing" state from inside the page and clicking its skip
-button or seeking the ad to its end — which needs a small script running
-in the page's context, not just a CSS or network rule.
+The addon uses Neon `napi-1` (Node-API), not a Node/V8-version-specific ABI.
+It does not need `electron-rebuild`. Packaging unpacks its native files from
+ASAR. The compiler is needed when building the addon, not by end users of a
+packaged application containing the built binary.
 
-This is architecturally a deliberate, narrow exception to "filtering
-only ever produces CSS, never script" (true of both engines above and
-called out in `SECURITY.md`):
+On the current development machine, Rust and a C/C++ linker are absent, so the
+working, tested runtime is Ghostery. Native-specific tests are explicitly
+skipped when the binary is unavailable.
 
-- Only ever runs on `youtube.com` / `www.youtube.com` (`isYouTubeHost`).
-- The injected script is the fixed string in `youtubeAdSkip.js` —
-  never fetched from the network or built from any input.
-- It only reads the player's own DOM state and interacts with the
-  existing `<video>` element (click skip / seek to end); it doesn't read
-  page data, send anything anywhere, or run on any other site.
-- Gated behind its own Settings toggle (**Ad blocking → "Skip in-player
-  YouTube video ads"**, default on) *in addition to* the general
-  per-site ad-blocking check `cosmeticEngine` already uses — turning off
-  either one disables it for that site.
+## Verification
 
-This approach — hide the surrounding ad UI with CSS, and separately poll
-the player for its ad-showing state to click skip / fast-forward the
-actual video ad — is a long-documented, widely used userscript
-technique (the request to build this named
-[antonlam/youtube-adblock-javascript](https://github.com/antonlam/youtube-adblock-javascript),
-an MIT-licensed Tampermonkey script collection, as a reference for the
-general approach). The code here is an original implementation of that
-general technique, not a copy of that or any other specific script.
+```sh
+npm test
+npm run test:adblock:electron
+```
 
-**Limitations, stated plainly:** this is best-effort. YouTube changes
-its page markup and player class names over time, and any of the
-selectors in `youtubeAdSkip.js` can stop matching after a YouTube
-update, silently making this feature a no-op until the selectors are
-refreshed. It also can't do anything about server-side measures YouTube
-may take against ad-blocking detection generally.
+The Electron smoke test uses hidden windows, an isolated profile under
+`build/adblock-smoke`, and a local HTTP server. It checks actual Chromium
+cancellation, allowed requests, both switches, counters, normal sessions, and
+private sessions without depending on external DNS failures.
 
-**Diagnosing "ads are still playing":** the detection logic uses several
-redundant signals (not just one class name) specifically because of the
-above, but if YouTube changes enough of its markup at once, all of them
-can still go stale simultaneously. This is observable, not a black box:
-open DevTools on the YouTube tab (**F12**, or **Ctrl+Shift+I**, or the
-toolbar's DevTools control — `tabManager.js`'s `toggleDevTools`) and
-check the Console for lines prefixed `[BoldAdSkip]`:
-- `active on <url>` on page load confirms the script actually injected
-  (if you never see this, the problem is upstream of detection — check
-  Settings → Ad blocking → "Skip in-player YouTube video ads" is on,
-  and that ad blocking isn't disabled for youtube.com specifically via
-  the Shields panel).
-- `ad detected, attempting skip` / `clicked skip button` / `no skip
-  button yet, seeked ad to end` confirm detection IS firing and taking
-  action — if ads still visibly play despite these appearing, the issue
-  is likely that YouTube served a different ad delivery path than this
-  handles (e.g. a mid-roll variant), not that detection failed.
-- If NEITHER the `active on` line nor any ad-related line ever appears
-  while an ad is actually on screen, that's the actual "selectors are
-  stale" case — the fix is updating the selectors in
-  `sitescripts/youtubeAdSkip.js`'s `detectAdShowing()`/`findSkipButton()`
-  against YouTube's current live markup (inspect the ad player's actual
-  class names in DevTools' Elements panel while an ad is showing, and
-  swap them in).
+## Scope
 
-## Brave adblock-rust engine (`src/main/adblock/braveEngine.js`) — optional, preferred when available
+Network filtering is supplemented by a bundled YouTube protection script.
+The isolated preload installs it in the main world before the first page script.
+It strips adPlacements/playerAds/adSlots from recognized initial player data,
+JSON parsing, fetch JSON responses, and XHR JSON responses, preserving content
+stream data. It stays installed through YouTube's same-document navigation.
 
-The two engines above are hand-rolled and deliberately support only a
-small, self-defined subset of filter syntax. [Brave's `adblock-rust`
-engine](https://github.com/brave/adblock-rust) (npm package `adblock-rs`,
-MPL-2.0) is the real thing: it's what actually powers ad blocking in the
-Brave browser, and it supports the *full* Adblock Plus / uBlock Origin
-filter syntax — every network-rule option, full cosmetic filtering, and
-uBlock-Origin-style **scriptlet injection** (JavaScript "resources" that
-a matched rule can ask to run on a page — e.g. neutralizing an
-ad-insertion API at the source, which is a materially stronger technique
-against sites like YouTube than DOM polling after the fact).
+If an ad still reaches the player, the helper clicks a visible skip control or
+seeks the active ad to its end. Hidden ad controls do not count as an active ad.
+Muting is temporary and restores the video's previous state when the ad clears
+or protection is disabled. Playback error and consent messages remain visible.
+Global, site, and YouTube switches apply immediately; disabling cosmetic
+filtering does not disable video protection. Reload to obtain fresh player data
+after disabling protection, since already removed ad metadata cannot be restored.
 
-**How it's wired in, and why it's additive, not a replacement:**
-- `sessionBridge.js` prefers the Brave engine's `check()` for network
-  blocking when one was successfully built for the profile; if not
-  (native module unavailable, or nothing built yet), it falls back to
-  the hand-rolled `AdBlockEngine.match()` — ad blocking keeps working
-  either way.
-- `tabManager.js`'s `_applyBraveEngineCosmetics` queries
-  `engine.urlCosmeticResources(url)` on every navigation and applies
-  `hide_selectors` as CSS (same as `_applyCosmeticFilters`, just from a
-  richer rule set) and, if present, injects `injected_script` via
-  `executeJavaScript` — gated behind the exact same per-site
-  ad-blocking check as the hand-rolled cosmetic engine.
-- `FilterListManager` now points at real, actively maintained lists by
-  default (EasyList + EasyPrivacy — see `main.js`'s
-  `getFilterListManager`) instead of the old placeholder URL, so there's
-  real rule content — including whatever YouTube-targeted network and
-  scriptlet rules those lists ship — for the Brave engine to work with
-  once fetched.
+The preload exposes no Electron APIs to the page. A narrow synchronous IPC
+handler verifies the actual frame URL and owning browser tab before providing
+the fixed bundled script. Desktop, mobile, Music, and youtube-nocookie top-level
+pages are covered. Third-party embedded subframes are not injected.
 
-**What this does NOT include, and why:**
-- **uBlock Origin's scriptlet/redirect resource files are not bundled.**
-  `injected_script` only ever gets populated when the engine's
-  `useResources()` was called with actual uBO-format resource
-  definitions (scriptlet source code). Those files live in the uBlock
-  Origin GitHub repository and would need to be fetched, license-tracked,
-  and kept up to date — none of which this offline development
-  environment could respectably do without fabricating content. The
-  extension point is built (`braveEngine.js`'s
-  `loadUBlockResourcesFromDisk()`, wrapping the native module's own
-  `uBlockResources()` helper) but nothing calls it by default. Without
-  this, you still get full network blocking and CSS-based cosmetic
-  hiding from real lists — just not scriptlet injection.
-- **`hidden_class_id_selectors`-based incremental generic hiding is not
-  implemented.** adblock-rust's design deliberately holds back its
-  largest bucket of generic class/id-based hiding rules from
-  `urlCosmeticResources()` and expects the caller to run a
-  `MutationObserver` in the page, watch for new classes/ids appearing,
-  and query `hidden_class_id_selectors()` incrementally. That's real,
-  non-trivial page-side JS plus an IPC round-trip per batch of new
-  classes/ids — not built here. `hide_selectors` (returned directly)
-  still applies without it; this is a narrower gap than it sounds, but a
-  real one.
+Run `npm run test:youtube:electron` for controlled Chromium tests of both preload
+paths, document-start ordering, player JSON, media state, SPA navigation, and
+switches. `electron scripts/youtube-live-check.js [YouTube watch URL]` runs an
+optional muted, signed-out live diagnostic in an isolated profile. Add
+`--disabled` for a comparison without blocking. Inspect the JSON under
+`build/adblock-smoke` for playback state and response-cleanup counts.
 
-**⚠️ Unverified when written, now confirmed to fail without Rust — read
-this before assuming it works out of the box:** `adblock-rs` is a native
-Rust module. This project's environment has no network access, so
-initially `npm install` was never run against it here — the integration
-was only checked line-by-line against the published Neon binding source
-and Rust source for method names, argument order, and JSON field names
-(see the comments at the top of `braveEngine.js` for exactly what was
-verified and how).
+Server-inserted ads without distinguishable player metadata/state can still
+get through. This does not implement all of Brave/uBlock Origin's maintained
+YouTube countermeasures or guarantee ad-free playback for every account.
+Native host-specific cosmetics are available when Rust loads; full dynamic
+cosmetic discovery and generic scriptlet/redirect resource bundles remain absent.
 
-When actually run on a real machine, `npm install` attempted to compile
-`adblock-rs` from source (no prebuilt binary matched) and failed with
-`'cargo' is not recognized` — no Rust toolchain installed. Two things
-were fixed in response:
-
-1. `adblock-rs` moved to `optionalDependencies` in `package.json`, so a
-   build failure for it no longer fails `npm install` for the rest of
-   the app.
-2. `scripts/postinstall.js` replaced the bare `electron-rebuild -f -w
-   adblock-rs` postinstall command — it now checks whether `adblock-rs`
-   actually installed before attempting the Electron-ABI rebuild step,
-   and never exits non-zero either way, so a rebuild failure can't take
-   `npm install` down a second time either.
-
-With both fixes, `npm install` should succeed either way — with or
-without Rust installed. Without Rust (or without a matching prebuilt
-binary), `adblock-rs` simply won't be present, every call site in
-`braveEngine.js` catches that, and ad blocking runs on the hand-rolled
-engines only. This fallback path has now been observed for real (the
-`optionalDependencies` skip + graceful `braveEngine.isAvailable() ===
-false` path), not just reasoned through — but the *success* path (Brave
-engine actually loaded and running) still has not been, since that
-requires either a matching prebuilt binary or a working Rust toolchain
-on the machine running the install, neither of which has been confirmed
-yet. To get it: install Rust via https://rustup.rs/ and re-run `npm
-install`.
-
-## Before a real release
-
-- Confirm `adblock-rs` actually builds/loads on every platform you ship
-  — either a prebuilt binary is available for it, or your build
-  environment has Rust installed — and that the `postinstall` rebuild
-  step succeeds. If neither holds for a platform, the app still works,
-  just without the Brave engine's benefit on that platform — decide if
-  that's acceptable for release or if it needs to be a hard requirement.
-- Decide whether to wire up real uBlock Origin scriptlet/redirect
-  resources (see above) — check their license terms and record them in
-  `THIRD_PARTY_NOTICES.txt` if you do.
-- Record EasyList's and EasyPrivacy's licenses in `THIRD_PARTY_NOTICES.txt`
-  (already noted there, but confirm before shipping) — these are now the
-  default fetched lists, not just an illustrative example.
-- Consider adding a `FilterListManager`-style download/validate/atomic-swap
-  pipeline for the cosmetic starter list too (currently loaded directly
-  from the bundled file only).
-- Never bypass `FilterListManager`'s validate -> atomic-swap pipeline for
-  the network list.
+A synthetic site's percentage includes list-specific telemetry hosts and
+cosmetic tests; it is not a guarantee of real-world coverage. No rules targeting
+the test site's score were added, and no blanket googlevideo.com block is used.

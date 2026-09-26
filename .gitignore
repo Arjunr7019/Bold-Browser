@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.log
+build/adblock-rust-source/
+build/npm-cache/
+build/adblock-smoke/

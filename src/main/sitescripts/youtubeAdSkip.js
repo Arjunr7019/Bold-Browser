@@ -1,159 +1,180 @@
 'use strict';
 
-/**
- * youtubeAdSkip.js — a targeted, site-specific feature, architecturally
- * distinct from the generic engines in adblock/.
- *
- * WHY THIS IS SEPARATE FROM adblock/cosmeticEngine.js:
- * cosmeticEngine.js is domain-agnostic and, by design, can only ever
- * produce CSS (`display: none`) — never script — which is the security
- * boundary documented in docs/architecture.md and SECURITY.md. YouTube's
- * in-player video ads can't be reached that way at all: the ad and the
- * real video share the same player element and the same googlevideo.com
- * CDN paths (see FILTERS.md's note on this), so there is no selector or
- * network rule that distinguishes them. The only way to skip them is to
- * observe the player's own "an ad is showing" state from inside the page
- * and either click YouTube's own skip button or fast-forward the ad —
- * which requires running JavaScript in the page's context, not just
- * hiding elements with CSS.
- *
- * This is therefore the one deliberate exception to "cosmetic filtering
- * is CSS-only" in this codebase, and it's scoped as tightly as possible:
- * - Only ever injected into youtube.com / www.youtube.com (isYouTubeHost).
- * - The injected script is this fixed, bundled string — never fetched
- *   from the network or built from user/remote input.
- * - It only reads the player's DOM state and clicks/seeks the existing
- *   <video> element; it never reads page data, never sends anything
- *   anywhere, and never touches other sites.
- * - It's gated behind its own Settings toggle (youtubeAdSkipEnabled,
- *   default on) *in addition to* the general ad-blocking-for-this-site
- *   check tabManager.js already applies for cosmetic filtering — turning
- *   off either one disables it.
- *
- * Approach (hide obvious ad UI via CSS, skip video ads via a polling
- * loop that clicks YouTube's own skip control or seeks to the end) is a
- * long-documented, widely-used userscript technique — this is an
- * original implementation of that general approach, not a copy of any
- * particular script. See FILTERS.md for the acknowledgement of what
- * prompted this feature and its limitations (YouTube changes its DOM
- * fairly often, so the selectors below may need updating over time).
- */
-
 function isYouTubeHost(host) {
-  return host === 'youtube.com' || host === 'www.youtube.com';
+  return ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+    'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(host);
 }
 
-// Hides ad UI that sits alongside the player/page — the parts that are
-// safe to just remove, as opposed to the in-player video ad itself
-// (which needs the polling loop below, not CSS, since removing the
-// player element would break playback).
+// Hide only peripheral ad UI. Never conceal playback errors/consent dialogs.
 const YOUTUBE_AD_CSS = `
-#masthead-ad,
-ytd-ad-slot-renderer,
-ytd-display-ad-renderer,
-ytd-promoted-sparkles-web-renderer,
-ytm-companion-ad-renderer,
-yt-mealbar-promo-renderer,
-#related #player-ads,
-.ytp-ad-overlay-container,
-.ytp-ad-text-overlay,
-ytd-popup-container:has(a[href="/premium"]),
-ytd-enforcement-message-view-model {
+#masthead-ad, ytd-ad-slot-renderer, ytd-display-ad-renderer,
+ytd-promoted-sparkles-web-renderer, ytm-companion-ad-renderer,
+#related #player-ads, .ytp-ad-overlay-container, .ytp-ad-text-overlay {
   display: none !important;
 }
 `;
 
-// Runs in the page's own JS context (see tabManager.js's use of
-// executeJavaScript). Polls for several independent, redundant signals
-// that an ad is currently showing (rather than a single class name) —
-// YouTube changes its class names periodically, and no single selector
-// can be trusted to keep matching indefinitely; OR-ing several plausible
-// ones together is more resilient to any one of them going stale. Logs
-// to the console (prefixed "[BoldAdSkip]") on state transitions only
-// (not every poll), specifically so this is debuggable from DevTools —
-// see FILTERS.md and the toggleDevTools shortcut (F12 / Ctrl+Shift+I) —
-// rather than a silent black box when YouTube's markup inevitably drifts
-// from what's hardcoded below.
-const YOUTUBE_AD_SKIP_JS = `
-(function () {
-  if (window.__boldAdSkipActive) return;
-  window.__boldAdSkipActive = true;
-
-  var log = function (msg) { try { console.log('[BoldAdSkip] ' + msg); } catch (e) {} };
-  log('active on ' + location.href);
-
-  var wasAdShowing = false;
-
-  function detectAdShowing() {
-    var player = document.querySelector('.html5-video-player, #movie_player, ytd-player');
-    if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
-      return true;
-    }
-    // Redundant signals, independent of the player's own class names —
-    // any one of these existing is itself a strong sign an ad is up.
-    if (document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-instream-info')) return true;
-    if (document.querySelector('.ytp-ad-skip-button-container, .ytp-ad-skip-button-slot')) return true;
-    if (document.querySelector('.ytp-ad-duration-remaining, .ytp-ad-text')) return true;
-    return false;
+// Serialized as a fixed script and run in the main world at document start.
+// This function must remain self-contained: no Node/Electron/page bridge.
+function installYouTubeProtection() {
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+    'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(location.hostname)) return;
+  if (window.__boldYouTubeProtection) {
+    window.__boldYouTubeProtection.setEnabled(true);
+    return;
   }
 
-  function findSkipButton() {
-    var candidates = document.querySelectorAll(
-      '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, ' +
-      '.ytp-ad-skip-button-slot button, [class*="skip-button"][role="button"]'
-    );
-    for (var i = 0; i < candidates.length; i++) {
-      var el = candidates[i];
-      if (el && el.offsetParent !== null) return el; // visible (not display:none) only
+  let enabled = true;
+  const stats = { responsesCleaned: 0, skipClicks: 0, adSeeks: 0 };
+  const mediaState = new Map();
+  const originalParse = JSON.parse;
+  const originalResponseJson = window.Response?.prototype.json;
+  const xhrResponse = window.XMLHttpRequest &&
+    Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+
+  function prunePlayer(value, depth = 0) {
+    if (!enabled || !value || typeof value !== 'object') return value;
+    // Only known player-response shapes, never a recursive deletion of
+    // arbitrary properties from comments, recommendations or other data.
+    if (value.videoDetails || value.playabilityStatus || value.playerConfig) {
+      let changed = false;
+      for (const key of ['adPlacements', 'playerAds', 'adSlots']) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          try { delete value[key]; changed = true; } catch {}
+        }
+      }
+      if (changed) stats.responsesCleaned++;
     }
-    return null;
+    if (depth < 2 && value.playerResponse && value.playerResponse !== value) prunePlayer(value.playerResponse, depth + 1);
+    return value;
+  }
+
+  const parse = function (...args) {
+    return prunePlayer(Reflect.apply(originalParse, this, args));
+  };
+  JSON.parse = parse;
+
+  const responseJson = function (...args) {
+    return Reflect.apply(originalResponseJson, this, args).then(prunePlayer);
+  };
+  if (originalResponseJson) Response.prototype.json = responseJson;
+
+  // XHR responseType=json is parsed by Chromium, bypassing JSON.parse.
+  const getResponse = function () {
+    const value = Reflect.apply(xhrResponse.get, this, []);
+    return this.responseType === 'json' ? prunePlayer(value) : value;
+  };
+  if (xhrResponse?.get && xhrResponse.configurable) {
+    Object.defineProperty(XMLHttpRequest.prototype, 'response', { ...xhrResponse, get: getResponse });
+  }
+
+  const initialDescriptor = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse');
+  let initialPlayer = prunePlayer(window.ytInitialPlayerResponse);
+  const initialGet = () => initialPlayer;
+  if (!initialDescriptor || (initialDescriptor.configurable && 'value' in initialDescriptor)) {
+    Object.defineProperty(window, 'ytInitialPlayerResponse', {
+      configurable: true, enumerable: initialDescriptor?.enumerable ?? true,
+      get: initialGet, set(value) { initialPlayer = prunePlayer(value); },
+    });
+  }
+
+  function visible(element) {
+    if (!element || element.getClientRects().length === 0) return false;
+    if (element.closest('[hidden], [aria-hidden="true"]')) return false;
+    const style = getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+  }
+
+  function restoreMedia() {
+    for (const [video, state] of mediaState) {
+      try { video.muted = state.muted; } catch {}
+    }
+    mediaState.clear();
   }
 
   function tick() {
+    if (!enabled) return;
     try {
-      var adShowing = detectAdShowing();
+      const player = document.querySelector('#movie_player, .html5-video-player');
+      if (!player) { restoreMedia(); return; }
+      const skip = [...player.querySelectorAll(
+        '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button'
+      )].find((button) => !button.disabled && visible(button));
+      const overlay = [...player.querySelectorAll(
+        '.ytp-ad-player-overlay-instream-info, .ytp-ad-preview-container'
+      )].some(visible);
+      const isAd = player.classList.contains('ad-showing') ||
+        player.classList.contains('ad-interrupting') || Boolean(skip) || overlay;
+      if (!isAd) { restoreMedia(); return; }
 
-      if (adShowing && !wasAdShowing) {
-        log('ad detected, attempting skip');
+      // Never select an unrelated preview/Shorts video elsewhere on the page.
+      const video = player.querySelector('video.html5-main-video, video');
+      if (video) {
+        if (!mediaState.has(video)) mediaState.set(video, { muted: video.muted });
+        video.muted = true;
       }
-      if (!adShowing && wasAdShowing) {
-        log('ad cleared');
-      }
-      wasAdShowing = adShowing;
-
-      if (!adShowing) return;
-
-      var skipButton = findSkipButton();
-      if (skipButton) {
-        skipButton.click();
-        log('clicked skip button');
+      if (skip) {
+        skip.click();
+        stats.skipClicks++;
         return;
       }
-
-      // No skip button yet (unskippable, or skippable-but-not-yet) —
-      // jump the ad to its own end so it finishes immediately instead
-      // of waiting it out silently.
-      var video = document.querySelector('video.html5-main-video') ||
-                  document.querySelector('video');
-      if (video && isFinite(video.duration) && video.duration > 0) {
+      if (video && Number.isFinite(video.duration) && video.duration > 0 &&
+          video.currentTime < video.duration - 0.05) {
         video.currentTime = video.duration;
-        video.muted = true;
-        log('no skip button yet, seeked ad to end');
+        stats.adSeeks++;
       }
-
-      var overlayClose = document.querySelector('.ytp-ad-overlay-close-button');
-      if (overlayClose) overlayClose.click();
-    } catch (err) {
-      // YouTube's markup changes over time — a selector miss should
-      // never throw and break the page's own script execution.
-      log('tick error: ' + (err && err.message));
+    } catch (error) {
+      console.debug('[BoldAdSkip] ' + error.message);
     }
   }
 
-  // Randomized interval, same spirit as the documented technique this
-  // is modeled on: avoid a perfectly regular polling signature.
-  setInterval(tick, 400 + Math.floor(Math.random() * 200));
-})();
-`;
+  let pendingTick = null;
+  function schedule() {
+    if (pendingTick !== null || !enabled) return;
+    pendingTick = setTimeout(() => { pendingTick = null; tick(); }, 50);
+  }
+  const observer = new MutationObserver(schedule);
+  observer.observe(document, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ['class', 'hidden', 'aria-hidden', 'style'] });
+  const timer = setInterval(tick, 250);
+  document.addEventListener('yt-navigate-finish', schedule);
+  document.addEventListener('yt-player-updated', schedule);
 
+  window.__boldYouTubeProtection = {
+    stats,
+    setEnabled(value) {
+      enabled = Boolean(value);
+      if (enabled) { prunePlayer(initialPlayer); tick(); }
+      else restoreMedia();
+    },
+    get enabled() { return enabled; },
+    stop() {
+      enabled = false;
+      restoreMedia();
+      clearInterval(timer);
+      clearTimeout(pendingTick);
+      observer.disconnect();
+      document.removeEventListener('yt-navigate-finish', schedule);
+      document.removeEventListener('yt-player-updated', schedule);
+      if (JSON.parse === parse) JSON.parse = originalParse;
+      if (originalResponseJson && Response.prototype.json === responseJson) Response.prototype.json = originalResponseJson;
+      if (xhrResponse && Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response')?.get === getResponse) {
+        Object.defineProperty(XMLHttpRequest.prototype, 'response', xhrResponse);
+      }
+      if (Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse')?.get === initialGet) {
+        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+          configurable: true, enumerable: true, writable: true, value: initialPlayer,
+        });
+      }
+      delete window.__boldYouTubeProtection;
+    },
+  };
+  // BFCache pages retain their hooks and resume timers when restored.
+  window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) window.__boldYouTubeProtection?.stop();
+  }, { once: true });
+  tick();
+}
+
+const YOUTUBE_AD_SKIP_JS = '(' + installYouTubeProtection.toString() + ')();';
 module.exports = { isYouTubeHost, YOUTUBE_AD_CSS, YOUTUBE_AD_SKIP_JS };

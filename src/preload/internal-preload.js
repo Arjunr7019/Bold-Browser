@@ -41,3 +41,28 @@ if (location.protocol === 'bold:') {
     getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
   });
 }
+
+// Sandboxed, isolated preload: fetch only the fixed YouTube protection script.
+// No Electron/IPC capability is exposed to the page. A synchronous settings
+// check and webFrame execution install hooks before the first inline script.
+{
+  const { ipcRenderer, webFrame } = require('electron');
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+    'youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(location.hostname)) {
+    let cssKey = null;
+    function refreshYouTubeProtection() {
+      try {
+        const config = ipcRenderer.sendSync('youtube:getProtection');
+        if (cssKey) { webFrame.removeInsertedCSS(cssKey); cssKey = null; }
+        if (config?.enabled) {
+          webFrame.executeJavaScript(config.script).catch((error) => console.warn('[BoldAdSkip]', error.message));
+          if (config.css) cssKey = webFrame.insertCSS(config.css, { cssOrigin: 'user' });
+        } else {
+          webFrame.executeJavaScript('window.__boldYouTubeProtection?.setEnabled(false);').catch(() => {});
+        }
+      } catch (error) { console.warn('[BoldAdSkip] preload:', error.message); }
+    }
+    ipcRenderer.on('youtube:refreshProtection', refreshYouTubeProtection);
+    refreshYouTubeProtection();
+  }
+}

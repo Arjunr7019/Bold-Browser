@@ -7,15 +7,16 @@ const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
 const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
 const { getNormalProfile, createIncognitoProfile } = require('./profile');
-const { AdBlockEngine } = require('./adblock/engine');
+const { CompatibleEngine } = require('./adblock/compatibleEngine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
 const braveEngine = require('./adblock/braveEngine');
-const { FilterListManager, basicValidate } = require('./adblock/filterListManager');
+const { FilterListManager, basicValidate, UPDATE_INTERVAL_MS } = require('./adblock/filterListManager');
 const { attachAdBlockToSession } = require('./adblock/sessionBridge');
 const { attachDownloadsToSession } = require('./downloads');
 const { attachPermissionsToSession } = require('./permissions');
 const { registerBoldScheme, registerBoldProtocolHandlerForSession } = require('./internalPages');
 const { popupUrlFor } = require('./extensions');
+const { registerYouTubeProtection } = require('./sitescripts/youtubeProtection');
 
 const RESOURCES_DIR = path.join(__dirname, '..', '..', 'resources');
 
@@ -35,16 +36,8 @@ function getFilterListManager() {
   if (!filterListManager) {
     filterListManager = new FilterListManager({
       userDataDir: app.getPath('userData'),
+      resourcesDir: RESOURCES_DIR,
       lists: [
-        // Real, actively maintained lists — chosen so both the
-        // hand-rolled AdBlockEngine (which just ignores syntax it
-        // doesn't understand) and the Brave adblock-rust engine (which
-        // understands the full syntax, including YouTube-targeted
-        // network/scriptlet rules these lists ship) get real rules to
-        // work with, rather than the tiny bundled starter list.
-        // NOTE: fetching these requires network access at runtime,
-        // which this development environment doesn't have — never
-        // actually verified end-to-end here. See FILTERS.md.
         { id: 'easylist', url: 'https://easylist.to/easylist/easylist.txt' },
         { id: 'easyprivacy', url: 'https://easylist.to/easylist/easyprivacy.txt' },
       ],
@@ -53,15 +46,9 @@ function getFilterListManager() {
   return filterListManager;
 }
 
-// Brave adblock-rust engines are more expensive to build than the
-// hand-rolled engine (real EasyList-sized rule sets, native parsing), so
-// unlike setupAdBlockForProfile/setupCosmeticForProfile (which currently
-// run fresh per window), this is cached per profile object and only
-// rebuilt when the filter-list cache changes (see the adblock:updateLists
-// IPC handler). getNormalProfile() returns the same object for every
-// normal window, so this naturally shares one build across them;
-// Incognito profiles are distinct objects per window, so each gets its
-// own — never shared with the normal profile's engine or cache.
+// Both engines are cached per profile. Normal windows share switches and
+// counters; each private profile has separate state. Filter updates rebuild
+// the engines from the same public list data while preserving profile state.
 const braveEnginesByProfile = new WeakMap();
 
 function setupBraveEngineForProfile(profile) {
@@ -72,19 +59,11 @@ function setupBraveEngineForProfile(profile) {
     braveEnginesByProfile.set(profile, null);
     return null;
   }
-  const text = getFilterListManager().loadCachedText();
-  if (!text) {
-    // Nothing fetched yet (first run, before any successful download —
-    // see "Update filter lists now" in Settings). Leave null; the
-    // hand-rolled engine + bundled starter list already loaded into
-    // `adblock`/`cosmetic` still provides baseline blocking meanwhile.
-    braveEnginesByProfile.set(profile, null);
-    return null;
-  }
+  const text = getFilterListManager().loadAvailableText();
   const engine = braveEngine.buildEngine(text);
   if (!engine) {
     console.warn(
-      'Brave adblock-rust engine unavailable or failed to build; falling back to the built-in engine.',
+      'Brave adblock-rust failed to build; using the full-syntax Ghostery fallback.',
       braveEngine.getLoadError()
     );
   }
@@ -97,22 +76,37 @@ function rebuildBraveEngineForProfile(profile) {
   return setupBraveEngineForProfile(profile);
 }
 
+const adblockEnginesByProfile = new WeakMap();
+
 function setupAdBlockForProfile(profile) {
-  const engine = new AdBlockEngine();
+  if (adblockEnginesByProfile.has(profile)) return adblockEnginesByProfile.get(profile);
+  const engine = new CompatibleEngine();
   engine.setEnabled(profile.settings.get('adBlockEnabled', true));
-
-  const flm = getFilterListManager();
-  const cached = flm.loadCachedText();
-  const text = cached || flm.loadBundledStarterText(RESOURCES_DIR);
-  if (text) {
-    try {
-      engine.loadFilterListText(text);
-    } catch (err) {
-      console.error('Failed to load filter list text, starting with empty rules:', err);
-    }
-  }
-
+  engine.loadFilterListText(getFilterListManager().loadAvailableText());
+  adblockEnginesByProfile.set(profile, engine);
   return engine;
+}
+
+let pendingFilterRefresh = null;
+function refreshFilterLists({ onlyStale = false } = {}) {
+  if (pendingFilterRefresh) return pendingFilterRefresh;
+  pendingFilterRefresh = (async () => {
+    const flm = getFilterListManager();
+    const results = await flm.updateAll({ validate: basicValidate, onlyStale });
+    if (results.some((result) => result.ok && !result.skipped)) {
+      const text = flm.loadAvailableText();
+      const rebuilt = new Set();
+      for (const entry of windows.values()) {
+        if (rebuilt.has(entry.profile)) continue;
+        rebuilt.add(entry.profile);
+        entry.adblock.loadFilterListText(text);
+        rebuildBraveEngineForProfile(entry.profile);
+      }
+    }
+    return { ok: results.every((result) => result.ok), results, status: flm.getStatus() };
+  })().catch((error) => ({ ok: false, error: error.message }))
+    .finally(() => { pendingFilterRefresh = null; });
+  return pendingFilterRefresh;
 }
 
 /** Loads the bundled cosmetic starter list. Kept deliberately separate
@@ -331,7 +325,24 @@ function broadcastToProfileWindows(profile, channel, payload) {
   }
 }
 
+function refreshYouTubeProtectionForProfile(profile) {
+  for (const entry of windows.values()) {
+    if (entry.profile !== profile) continue;
+    for (const tab of entry.tabManager.tabs.values()) {
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.send('youtube:refreshProtection');
+    }
+  }
+}
+
 function registerIpcHandlers() {
+  registerYouTubeProtection(ipcMain, (contents) => {
+    for (const entry of windows.values()) {
+      for (const tab of entry.tabManager.tabs.values()) {
+        if (tab.view.webContents === contents) return entry;
+      }
+    }
+    return null;
+  });
   ipcMain.handle('tabs:new', (e, url) => windowEntryFor(e)?.tabManager.createTab(url || DEFAULT_NEW_TAB_URL));
   ipcMain.handle('tabs:close', (e, id) => windowEntryFor(e)?.tabManager.closeTab(id));
   ipcMain.handle('tabs:activate', (e, id) => windowEntryFor(e)?.tabManager.activateTab(id));
@@ -357,6 +368,8 @@ function registerIpcHandlers() {
     const host = activeTab ? safeHost(activeTab.url) : '';
     return {
       enabled: entry.adblock.enabled,
+      engine: entry.brave.get() ? 'adblock-rust' : 'ghostery',
+      nativeError: braveEngine.getLoadError()?.message || null,
       siteEnabled: entry.adblock.isSiteEnabled(host),
       blockedOnSite: entry.adblock.stats.countFor(host),
       totalBlocked: entry.adblock.stats.totalBlocked,
@@ -368,36 +381,21 @@ function registerIpcHandlers() {
     const entry = windowEntryFor(e);
     if (!entry) return;
     entry.adblock.setEnabled(enabled);
-    if (entry.profile.persistent) entry.profile.settings.set('adBlockEnabled', enabled);
+    entry.profile.settings.set('adBlockEnabled', Boolean(enabled));
+    refreshYouTubeProtectionForProfile(entry.profile);
   });
   ipcMain.handle('adblock:setSiteEnabled', (e, host, enabled) => {
-    windowEntryFor(e)?.adblock.setSiteEnabled(host, enabled);
+    if (!isTrustedSender(e)) return;
+    const entry = windowEntryFor(e);
+    if (!entry) return;
+    entry.adblock.setSiteEnabled(host, enabled);
+    refreshYouTubeProtectionForProfile(entry.profile);
   });
   ipcMain.handle('adblock:updateLists', async (e) => {
     if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
     const entry = windowEntryFor(e);
     if (!entry) return { ok: false, error: 'no_window' };
-    const flm = getFilterListManager();
-    const results = await flm.updateAll({ validate: basicValidate });
-    const text = flm.loadCachedText();
-    if (text) {
-      try {
-        entry.adblock.loadFilterListText(text);
-      } catch (err) {
-        return { ok: false, error: String(err) };
-      }
-      // Rebuild the Brave engine for every profile currently in use
-      // (not just this window's) so a list update takes effect
-      // everywhere without needing a restart.
-      const rebuiltProfiles = new Set();
-      for (const other of windows.values()) {
-        if (!rebuiltProfiles.has(other.profile)) {
-          rebuiltProfiles.add(other.profile);
-          rebuildBraveEngineForProfile(other.profile);
-        }
-      }
-    }
-    return { ok: true, results, status: flm.getStatus() };
+    return refreshFilterLists();
   });
 
   ipcMain.handle('history:get', (e) => windowEntryFor(e)?.profile.history.all() || []);
@@ -420,6 +418,10 @@ function registerIpcHandlers() {
     const entry = windowEntryFor(e);
     if (!entry) return;
     entry.profile.settings.set(key, value);
+    if (key === 'adBlockEnabled') entry.adblock.setEnabled(Boolean(value));
+    if (['adBlockEnabled', 'youtubeAdSkipEnabled', 'cosmeticFilteringEnabled'].includes(key)) {
+      refreshYouTubeProtectionForProfile(entry.profile);
+    }
     // Push the change to every window sharing this profile (e.g. the
     // toolbar's own theme needs to update live when changed from a
     // bold://settings tab, which is a different webContents entirely).
@@ -551,6 +553,12 @@ app.whenReady().then(() => {
   registerBoldProtocolHandlerForSession(session.defaultSession);
   registerIpcHandlers();
   createWindow();
+  if (!braveEngine.isAvailable()) {
+    console.warn('[adblock] Rust unavailable; using full-syntax Ghostery:', braveEngine.getLoadError()?.message);
+  }
+  void refreshFilterLists({ onlyStale: true });
+  const refreshTimer = setInterval(() => { void refreshFilterLists({ onlyStale: true }); }, UPDATE_INTERVAL_MS);
+  refreshTimer.unref();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

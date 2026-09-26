@@ -1,41 +1,9 @@
 'use strict';
 
 /**
- * braveEngine.js — optional integration of Brave's adblock-rust engine
- * (npm package `adblock-rs`, https://github.com/brave/adblock-rust).
- *
- * WHY THIS EXISTS: the hand-rolled AdBlockEngine (engine.js) and
- * CosmeticFilterEngine (cosmeticEngine.js) in this project support only a
- * small, self-defined subset of filter syntax (`||domain/path^`,
- * `##selector`). adblock-rust supports the FULL Adblock Plus / uBlock
- * Origin filter syntax — every option, every operator, scriptlet
- * injection, redirect resources — so it can consume real, actively
- * maintained lists (EasyList, EasyPrivacy, uBlock filters) directly,
- * including the specific network and scriptlet rules those lists ship
- * for sites like YouTube. See FILTERS.md for the full picture, including
- * what this does and doesn't solve for in-player video ads.
- *
- * ⚠️ HONESTY NOTE (read before assuming this "just works"): `adblock-rs`
- * is a native Rust module (built via Neon). This project's development
- * environment has no network access, so `npm install` was never run
- * against this dependency and the integration below has NOT been
- * exercised against a real, loaded native module — only checked against
- * the actual published Neon binding source
- * (https://github.com/brave/adblock-rust/blob/master/js/src/lib.rs) and
- * Rust source (request.rs, cosmetic_filter_cache.rs) to get method names,
- * argument order, and JSON field names right. You will need to:
- *   1. `npm install` with network access, and confirm it actually
- *      resolves a working native binary for your OS/arch (or has a Rust
- *      toolchain available to build one).
- *   2. Very likely run `npx @electron/rebuild` (already wired as this
- *      project's `postinstall` script) so the native module is built
- *      against Electron's own Node/V8 ABI, not your system Node's — a
- *      native addon built for one will generally fail to load in the
- *      other.
- * Every call into the native module is wrapped in try/catch specifically
- * because of this: if it fails to load or throws for any reason, callers
- * fall back to the original hand-rolled engines rather than crashing or
- * silently blocking nothing. See main.js's setupAdBlockForProfile.
+ * Adapter for the supplied Brave adblock-rust 0.13.3 source package.
+ * It uses Neon's Node-API binding, shared by Node and Electron.
+ * Native build/load failures select CompatibleEngine in the session bridge.
  */
 
 let nativeModule = null;
@@ -124,7 +92,8 @@ function buildEngine(filterText, opts = {}) {
 function checkNetworkRequest(engine, { url, sourceUrl, resourceType, method }) {
   if (!engine) return null;
   try {
-    return engine.check(url, sourceUrl || url, resourceType, method || '');
+    const result = engine.check(url, sourceUrl || url, resourceType, method || '');
+    return typeof result === 'boolean' ? result : null;
   } catch {
     return null;
   }

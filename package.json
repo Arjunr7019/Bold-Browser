@@ -14,16 +14,20 @@
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:adblock:electron": "electron scripts/adblock-smoke.js",
+    "test:youtube:electron": "electron scripts/youtube-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@ghostery/adblocker": "2.18.2"
+  },
   "optionalDependencies": {
-    "adblock-rs": "^0.13.3"
+    "adblock-rs": "file:vendor/adblock-rs-0.13.3.tgz"
   },
   "build": {
     "appId": "com.boldbrowser.app",
@@ -36,6 +40,8 @@
       "src/**/*",
       "resources/**/*",
       "node_modules/**/*",
+      "vendor/*.tgz",
+      "THIRD_PARTY_NOTICES.txt",
       "package.json"
     ],
     "asarUnpack": [
@@ -43,7 +49,12 @@
     ],
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "resources/icons/icon.ico"
     },
@@ -55,8 +66,18 @@
     },
     "linux": {
       "target": [
-        { "target": "AppImage", "arch": ["x64"] },
-        { "target": "deb", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "resources/icons/icon.png",
       "category": "Network;WebBrowser;"

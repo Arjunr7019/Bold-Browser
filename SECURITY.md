@@ -28,9 +28,13 @@
   `>`) — never script injection, even from a corrupted filter list. There
   are two deliberate exceptions to this in the whole codebase, both
   narrowly scoped and documented in `FILTERS.md`:
-  - `sitescripts/youtubeAdSkip.js` (YouTube in-player ad skipping): a
-    fixed, bundled script — never fetched or built from input — injected
-    only when the tab's hostname is `youtube.com`/`www.youtube.com`.
+  - `sitescripts/youtubeAdSkip.js` (YouTube player protection): a fixed,
+    bundled script, never fetched or built from input. An isolated preload
+    requests it through a narrow IPC handler that checks the actual main
+    frame URL and owning tab. It runs at document start only on explicitly
+    listed YouTube desktop/mobile/Music and youtube-nocookie hosts. It prunes
+    known ad fields from player responses and handles visible player ads.
+    No Electron/IPC API is exposed to page JavaScript.
   - `adblock/braveEngine.js`'s use of the Brave adblock-rust engine's
     `injected_script` (uBlock-Origin-style scriptlet resources matched
     for a URL): only non-empty when `useResources()` was explicitly
@@ -40,9 +44,8 @@
     scriptlet source you loaded to run in every matching page's context
     — treat that resource source with the same care as any other code
     dependency.
-  Both only run when the general per-site ad-blocking check passes
-  (`cosmetic.isEnabledForHost`); the YouTube script additionally has its
-  own dedicated Settings toggle on top of that.
+  Both honor global and per-site blocking switches. YouTube protection also
+  has its own Settings toggle and works independently of cosmetic filtering.
 - `webview` attachment is denied app-wide.
 - Filter-list updates use validate -> write-temp -> atomic-rename; a bad
   download never overwrites a working filter database.

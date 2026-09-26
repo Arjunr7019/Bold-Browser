@@ -2,7 +2,6 @@
 
 const path = require('path');
 const { WebContentsView } = require('electron');
-const { isYouTubeHost, YOUTUBE_AD_CSS, YOUTUBE_AD_SKIP_JS } = require('./sitescripts/youtubeAdSkip');
 const braveEngine = require('./adblock/braveEngine');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
@@ -81,7 +80,7 @@ class TabManager {
         nodeIntegration: false,
         sandbox: true,
         // bold:// pages get a distinct preload with a (still narrow)
-        // settings/history/etc. bridge; every other tab gets the empty
+        // settings/history/etc. bridge; every other tab gets the isolated
         // tab-preload.js. Chosen once at creation time from the initial
         // URL — see _wireEvents' will-navigate guard for why a
         // page-triggered navigation can't retroactively gain this by
@@ -184,7 +183,6 @@ class TabManager {
     wc.on('dom-ready', () => {
       this._applyCosmeticFilters(tab);
       this._applyBraveEngineCosmetics(tab);
-      this._applyYouTubeAdSkip(tab);
     });
 
     // Phase 18: don't let a page navigate itself (link click, JS
@@ -273,27 +271,6 @@ class TabManager {
     if (resources.injected_script) {
       tab.view.webContents.executeJavaScript(resources.injected_script, true).catch(() => {});
     }
-  }
-
-  /** YouTube in-player video-ad skipping (experimental) — see
-   * sitescripts/youtubeAdSkip.js for why this is architecturally
-   * separate from _applyCosmeticFilters (it injects JS into the page,
-   * not just CSS, and only ever for youtube.com). Gated behind both the
-   * general per-site ad-blocking check and its own dedicated Settings
-   * toggle, so either one turns it off. */
-  _applyYouTubeAdSkip(tab) {
-    let host;
-    try {
-      host = new URL(tab.view.webContents.getURL()).hostname.toLowerCase();
-    } catch {
-      return;
-    }
-    if (!isYouTubeHost(host)) return;
-    if (this.cosmetic && !this.cosmetic.isEnabledForHost(host)) return;
-    if (!this.profile.settings.get('youtubeAdSkipEnabled', true)) return;
-
-    tab.view.webContents.insertCSS(YOUTUBE_AD_CSS).catch(() => {});
-    tab.view.webContents.executeJavaScript(YOUTUBE_AD_SKIP_JS, true).catch(() => {});
   }
 
   activateTab(id) {
