@@ -62,7 +62,7 @@ app.whenReady().then(async () => {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
     } });
     entries.set(win.webContents, entry);
-    win.webContents.on('console-message', (_event, _level, message) => {
+    win.webContents.on('console-message', ({ message }) => {
       if (message.includes('BoldAdSkip') || message.includes('preload')) console.log(message);
     });
     const run = (code) => win.webContents.executeJavaScript(code);

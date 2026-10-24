@@ -204,6 +204,10 @@ logos, or trademarks are used.
 
 ## Running it
 
+Use Node.js 22.12 or newer to install dependencies. The browser uses Electron 45;
+the Electron desktop binary downloads on first use. To prefetch it for offline
+development or packaging, run `npx --no-install install-electron` after installation.
+
 ```bash
 npm install
 npm start
@@ -225,6 +229,11 @@ npm test
 
 Runs network, cosmetic, list-cache/update, session-bridge, and extension tests.
 Native integration coverage is skipped explicitly when the Rust binary is absent.
+
+`npm run test:runtime:electron` verifies the actual Electron binary against the
+lockfile and checks tab navigation/history, internal pages, sandboxed preloads,
+and extension loading/popups in hidden windows with isolated profiles.
+See [RELEASE.md](RELEASE.md) for the runtime maintenance and release checks.
 
 `npm run test:adblock:electron` also checks Chromium cancellation and protection
 switches in hidden normal/private windows against a local server. It uses an

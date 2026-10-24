@@ -14,6 +14,7 @@
 
 const PROMPT_LABELS = {
   media: 'use your camera and/or microphone',
+  'display-capture': 'share your screen',
   geolocation: 'know your location',
   notifications: 'show notifications',
   midi: 'access MIDI devices',

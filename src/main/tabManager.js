@@ -192,7 +192,8 @@ class TabManager {
     // one. This is what actually prevents a malicious site from forging
     // a link to bold://settings and having it load with internal
     // privileges.
-    wc.on('will-navigate', (event, url) => {
+    wc.on('will-navigate', (event) => {
+      const { url } = event;
       if (!isBoldUrl(url)) return;
       if (tab._internalNavAllowed) {
         tab._internalNavAllowed = false; // one-shot, consumed here
@@ -407,12 +408,14 @@ class TabManager {
 
   goBack(id) {
     const tab = this.tabs.get(id);
-    if (tab && tab.view.webContents.canGoBack()) tab.view.webContents.goBack();
+    const history = tab?.view.webContents.navigationHistory;
+    if (history?.canGoBack()) history.goBack();
   }
 
   goForward(id) {
     const tab = this.tabs.get(id);
-    if (tab && tab.view.webContents.canGoForward()) tab.view.webContents.goForward();
+    const history = tab?.view.webContents.navigationHistory;
+    if (history?.canGoForward()) history.goForward();
   }
 
   reload(id) {
@@ -460,8 +463,8 @@ class TabManager {
           muted: t.muted,
           favicon: t.favicon,
           private: t.private,
-          canGoBack: t.view.webContents.canGoBack(),
-          canGoForward: t.view.webContents.canGoForward(),
+          canGoBack: t.view.webContents.navigationHistory.canGoBack(),
+          canGoForward: t.view.webContents.navigationHistory.canGoForward(),
         };
       }),
     };
