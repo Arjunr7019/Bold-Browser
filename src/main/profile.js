@@ -99,6 +99,26 @@ class BrowserProfile {
       this.extensions = null;
     }
   }
+
+  dispose() {
+    // Normal windows share their profile; never clear it when one window closes.
+    if (this.persistent) return Promise.resolve();
+    if (this._disposePromise) return this._disposePromise;
+    this.settings.data = { ...DEFAULT_SETTINGS };
+    this.permissions._entries = {};
+    this.ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    this.ses.setPermissionCheckHandler(() => false);
+    this.ses.webRequest.onBeforeRequest(null);
+    this._disposePromise = (async () => {
+      // Clearing storage also stops service workers. Close connections and clear
+      // cache afterwards, even if storage cleanup fails.
+      const results = await Promise.allSettled([this.ses.clearStorageData()]);
+      results.push(...await Promise.allSettled([this.ses.closeAllConnections(), this.ses.clearCache()]));
+      const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
+      if (errors.length) throw new AggregateError(errors, 'Private session cleanup failed');
+    })();
+    return this._disposePromise;
+  }
 }
 
 let normalProfileSingleton = null;

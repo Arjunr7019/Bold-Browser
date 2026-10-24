@@ -2,7 +2,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
 const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
@@ -14,6 +13,7 @@ const { FilterListManager, basicValidate, UPDATE_INTERVAL_MS } = require('./adbl
 const { attachAdBlockToSession } = require('./adblock/sessionBridge');
 const { attachDownloadsToSession } = require('./downloads');
 const { attachPermissionsToSession } = require('./permissions');
+const { PermissionPrompts } = require('./permissionPrompts');
 const { registerBoldScheme, registerBoldProtocolHandlerForSession } = require('./internalPages');
 const { popupUrlFor } = require('./extensions');
 const { registerYouTubeProtection } = require('./sitescripts/youtubeProtection');
@@ -28,7 +28,14 @@ registerBoldScheme();
 // profile + adblock/cosmetic engines.
 const windows = new Map(); // winId -> { win, tabManager, profile, adblock, cosmetic, incognito }
 const downloadsByWindow = new Map(); // winId -> record[]
-const pendingPermissionPrompts = new Map(); // requestId -> resolve fn
+const permissionPrompts = new PermissionPrompts((contents) => {
+  // Detached background views are still owned by their TabManager.
+  for (const entry of windows.values()) {
+    if ([...entry.tabManager.tabs.values()].some(tab => tab.view.webContents === contents)) return entry.win;
+  }
+  const owner = BrowserWindow.fromWebContents(contents);
+  return windows.get(owner?.id)?.win || windows.get(owner?.getParentWindow()?.id)?.win || null;
+});
 
 let filterListManager = null;
 
@@ -127,18 +134,10 @@ function setupCosmeticForProfile() {
 /** Shows a permission prompt in the requesting tab's own window and
  * resolves once the user responds via IPC (see permission:respond). */
 function promptUserForPermission(origin, permission, label, requestingWebContents) {
-  const owningWin =
-    BrowserWindow.fromWebContents(requestingWebContents) ||
-    [...windows.values()][0]?.win;
-  if (!owningWin || owningWin.isDestroyed()) {
-    return Promise.resolve({ decision: 'denied', remember: false });
-  }
-  const id = crypto.randomUUID();
-  owningWin.webContents.send('permission:request', { id, origin, permission, label });
-  return new Promise((resolve) => pendingPermissionPrompts.set(id, resolve));
+  return permissionPrompts.request(origin, permission, label, requestingWebContents);
 }
 
-function createWindow({ incognito = false } = {}) {
+function createWindow({ incognito = false, show = true } = {}) {
   const profile = incognito ? createIncognitoProfile() : getNormalProfile(app.getPath('userData'));
   registerBoldProtocolHandlerForSession(profile.ses); // must happen before any tab loads bold://
   const adblock = setupAdBlockForProfile(profile);
@@ -163,6 +162,7 @@ function createWindow({ incognito = false } = {}) {
   }
 
   const win = new BrowserWindow({
+    show,
     width: 1280,
     height: 840,
     autoHideMenuBar: true,
@@ -173,18 +173,6 @@ function createWindow({ incognito = false } = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-    },
-  });
-
-  attachDownloadsToSession(profile.ses, {
-    getDownloadsDir: () => profile.settings.get('downloadLocation') || app.getPath('downloads'),
-    onUpdate: (record) => {
-      const list = downloadsByWindow.get(win.id) || [];
-      const idx = list.findIndex((r) => r.id === record.id);
-      if (idx >= 0) list[idx] = record;
-      else list.push(record);
-      downloadsByWindow.set(win.id, list);
-      if (!win.isDestroyed()) win.webContents.send('downloads:update', record);
     },
   });
 
@@ -204,6 +192,24 @@ function createWindow({ incognito = false } = {}) {
     brave,
   });
 
+  const detachDownloads = attachDownloadsToSession(profile.ses, {
+    ownsWebContents: contents => {
+      if (!contents || contents.isDestroyed()) return false;
+      if ([...tabManager.tabs.values()].some(tab => tab.view.webContents === contents)) return true;
+      return BrowserWindow.fromWebContents(contents)?.getParentWindow() === win;
+    },
+    getDownloadsDir: () => profile.settings.get('downloadLocation') || app.getPath('downloads'),
+    onUpdate: (record) => {
+      if (win.isDestroyed()) return;
+      const list = downloadsByWindow.get(win.id) || [];
+      const idx = list.findIndex((r) => r.id === record.id);
+      if (idx >= 0) list[idx] = record;
+      else list.push(record);
+      downloadsByWindow.set(win.id, list);
+      win.webContents.send('downloads:update', record);
+    },
+  });
+
   windows.set(win.id, { win, tabManager, profile, adblock, cosmetic, brave, incognito });
   downloadsByWindow.set(win.id, []);
 
@@ -216,8 +222,16 @@ function createWindow({ incognito = false } = {}) {
   registerShortcuts(win, tabManager);
 
   win.on('closed', () => {
+    permissionPrompts.cancelForWindow(win);
+    detachDownloads({ cancel: incognito });
+    tabManager.dispose();
     windows.delete(win.id);
     downloadsByWindow.delete(win.id);
+    if (incognito) {
+      adblockEnginesByProfile.delete(profile);
+      braveEnginesByProfile.delete(profile);
+      void profile.dispose().catch(error => console.error('[private] Session cleanup failed:', error));
+    }
   });
 
   return win;
@@ -441,12 +455,9 @@ function registerIpcHandlers() {
     if (!isTrustedSender(e)) return;
     windowEntryFor(e)?.profile.permissions.forget(origin, permission);
   });
-  ipcMain.handle('permission:respond', (_e, id, decision, remember) => {
-    const resolve = pendingPermissionPrompts.get(id);
-    if (resolve) {
-      pendingPermissionPrompts.delete(id);
-      resolve({ decision, remember });
-    }
+  ipcMain.handle('permission:respond', (e, id, decision, remember) => {
+    if (e.senderFrame !== e.sender.mainFrame) return false;
+    return permissionPrompts.respond(id, decision, remember, e.sender);
   });
 
   // Clear browsing data (Phase 17/19).
@@ -549,25 +560,29 @@ function safeHost(url) {
   }
 }
 
-app.whenReady().then(() => {
-  registerBoldProtocolHandlerForSession(session.defaultSession);
-  registerIpcHandlers();
-  createWindow();
-  if (!braveEngine.isAvailable()) {
-    console.warn('[adblock] Rust unavailable; using full-syntax Ghostery:', braveEngine.getLoadError()?.message);
-  }
-  void refreshFilterLists({ onlyStale: true });
-  const refreshTimer = setInterval(() => { void refreshFilterLists({ onlyStale: true }); }, UPDATE_INTERVAL_MS);
-  refreshTimer.unref();
+if (require.main === module) {
+  app.whenReady().then(() => {
+    registerBoldProtocolHandlerForSession(session.defaultSession);
+    registerIpcHandlers();
+    createWindow();
+    if (!braveEngine.isAvailable()) {
+      console.warn('[adblock] Rust unavailable; using full-syntax Ghostery:', braveEngine.getLoadError()?.message);
+    }
+    void refreshFilterLists({ onlyStale: true });
+    const refreshTimer = setInterval(() => { void refreshFilterLists({ onlyStale: true }); }, UPDATE_INTERVAL_MS);
+    refreshTimer.unref();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
+
+module.exports = { createWindow, registerIpcHandlers, windowEntryFor };
 
 // Defense-in-depth alongside sandbox:true / contextIsolation:true above —
 // explicitly deny attaching webviews.

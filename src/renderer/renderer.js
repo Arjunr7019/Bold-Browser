@@ -145,6 +145,16 @@ window.boldBrowser.onPermissionRequest((req) => {
   showNextPermissionPrompt();
 });
 
+window.boldBrowser.onPermissionCancelled((id) => {
+  const queued = permissionQueue.findIndex((request) => request.id === id);
+  if (queued >= 0) permissionQueue.splice(queued, 1);
+  if (currentPermissionRequest?.id === id) {
+    currentPermissionRequest = null;
+    permissionPanel.classList.add('hidden');
+    showNextPermissionPrompt();
+  }
+});
+
 function showNextPermissionPrompt() {
   if (currentPermissionRequest || permissionQueue.length === 0) return;
   currentPermissionRequest = permissionQueue.shift();

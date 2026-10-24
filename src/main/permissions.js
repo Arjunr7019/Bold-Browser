@@ -66,6 +66,8 @@ function attachPermissionsToSession(ses, permissionStore, promptUser) {
 
     try {
       const { decision, remember } = await promptUser(origin, permission, labelFor(permission), webContents);
+      // Chromium has already cancelled requests belonging to destroyed contents.
+      if (webContents.isDestroyed()) return;
       if (remember) permissionStore.remember(origin, permission, decision);
       callback(decision === 'granted');
     } catch {

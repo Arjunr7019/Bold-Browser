@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   // Permission prompts (Phase 14)
   respondPermission: (id, decision, remember) => ipcRenderer.invoke('permission:respond', id, decision, remember),
   onPermissionRequest: (cb) => ipcRenderer.on('permission:request', (_e, req) => cb(req)),
+  onPermissionCancelled: (cb) => ipcRenderer.on('permission:cancelled', (_e, id) => cb(id)),
 
   // AdBlock / Shields
   getAdBlockState: () => ipcRenderer.invoke('adblock:getState'),

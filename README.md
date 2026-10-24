@@ -235,6 +235,11 @@ lockfile and checks tab navigation/history, internal pages, sandboxed preloads,
 and extension loading/popups in hidden windows with isolated profiles.
 See [RELEASE.md](RELEASE.md) for the runtime maintenance and release checks.
 
+`npm run test:windows:electron` checks closing and destroying normal/private
+windows while another window remains open. It verifies tab destruction, pending
+permission cancellation, listener cleanup, and private-session data cleanup using
+hidden windows and isolated profiles.
+
 `npm run test:adblock:electron` also checks Chromium cancellation and protection
 switches in hidden normal/private windows against a local server. It uses an
 isolated profile under `build/adblock-smoke`.

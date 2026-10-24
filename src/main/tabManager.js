@@ -45,6 +45,7 @@ class TabManager {
     this.activeId = null;
     this._nextId = 1;
     this._closedStack = []; // for reopen-closed-tab
+    this._disposed = false;
 
     // Which tab (if any) currently has an element in HTML5 fullscreen
     // (e.g. a YouTube video's fullscreen button) — see _wireEvents'
@@ -53,18 +54,22 @@ class TabManager {
     // time in practice (only the active tab is visible/interactive).
     this._htmlFullscreenTabId = null;
 
-    this.win.on('resize', () => this._layoutActiveView());
+    this._onResize = () => this._layoutActiveView();
+    this.win.on('resize', this._onResize);
 
     // Safety net: if the OS-level window somehow leaves fullscreen
     // without the page's own fullscreen-exit event having fired first
     // (e.g. an external window-manager action), don't leave the tab
     // layout stuck thinking it's still fullscreen.
-    this.win.on('leave-full-screen', () => {
+    this._onLeaveFullScreen = () => {
       if (this._htmlFullscreenTabId !== null) {
         this._htmlFullscreenTabId = null;
         this._layoutActiveView();
       }
-    });
+    };
+    this.win.on('leave-full-screen', this._onLeaveFullScreen);
+    this._onWindowClosed = () => this.dispose();
+    this.win.once('closed', this._onWindowClosed);
   }
 
   _newId() {
@@ -72,6 +77,7 @@ class TabManager {
   }
 
   createTab(url = DEFAULT_NEW_TAB_URL, { pinned = false, activate = true } = {}) {
+    if (this._disposed) return null;
     const id = this._newId();
     const view = new WebContentsView({
       webPreferences: {
@@ -114,12 +120,17 @@ class TabManager {
 
   _wireEvents(tab) {
     const wc = tab.view.webContents;
+    tab._listeners = [];
+    const on = (event, listener) => {
+      tab._listeners.push([event, listener]);
+      wc.on(event, listener);
+    };
 
-    wc.on('did-start-loading', () => {
+    on('did-start-loading', () => {
       tab.loading = true;
       this._emit();
     });
-    wc.on('did-stop-loading', () => {
+    on('did-stop-loading', () => {
       tab.loading = false;
       tab.url = wc.getURL();
       if (this.profile.persistent && !isBoldUrl(tab.url)) {
@@ -127,23 +138,23 @@ class TabManager {
       }
       this._emit();
     });
-    wc.on('page-title-updated', (_e, title) => {
+    on('page-title-updated', (_e, title) => {
       tab.title = title;
       this._emit();
     });
-    wc.on('page-favicon-updated', (_e, favicons) => {
+    on('page-favicon-updated', (_e, favicons) => {
       tab.favicon = favicons && favicons[0] ? favicons[0] : null;
       this._emit();
     });
-    wc.on('did-navigate', (_e, url) => {
+    on('did-navigate', (_e, url) => {
       tab.url = url;
       this._emit();
     });
-    wc.on('did-navigate-in-page', (_e, url) => {
+    on('did-navigate-in-page', (_e, url) => {
       tab.url = url;
       this._emit();
     });
-    wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (errorCode === -3) return; // ERR_ABORTED — usually a cancelled/expected nav
       if (!isMainFrame) return;
       tab.loading = false;
@@ -164,12 +175,12 @@ class TabManager {
     // top-level content, so — unlike a plain single-webContents Electron
     // app — nothing makes the toolbar/tab strip hide automatically when
     // a page goes fullscreen. That's what was missing: this is the fix.
-    wc.on('enter-html-full-screen', () => {
+    on('enter-html-full-screen', () => {
       this._htmlFullscreenTabId = tab.id;
       if (!this.win.isFullScreen()) this.win.setFullScreen(true);
       this._layoutActiveView();
     });
-    wc.on('leave-html-full-screen', () => {
+    on('leave-html-full-screen', () => {
       if (this._htmlFullscreenTabId === tab.id) {
         this._htmlFullscreenTabId = null;
       }
@@ -180,7 +191,7 @@ class TabManager {
     // Cosmetic filtering (Phase 8): applied at dom-ready, isolated from
     // network blocking. CSS-only injection — never script — see
     // adblock/cosmeticEngine.js.
-    wc.on('dom-ready', () => {
+    on('dom-ready', () => {
       this._applyCosmeticFilters(tab);
       this._applyBraveEngineCosmetics(tab);
     });
@@ -192,7 +203,7 @@ class TabManager {
     // one. This is what actually prevents a malicious site from forging
     // a link to bold://settings and having it load with internal
     // privileges.
-    wc.on('will-navigate', (event) => {
+    on('will-navigate', (event) => {
       const { url } = event;
       if (!isBoldUrl(url)) return;
       if (tab._internalNavAllowed) {
@@ -303,7 +314,7 @@ class TabManager {
   }
 
   _layoutActiveView() {
-    if (!this.activeId) return;
+    if (this._disposed || this.win.isDestroyed() || !this.activeId) return;
     const tab = this.tabs.get(this.activeId);
     if (!tab) return;
     const bounds = this.win.getContentBounds();
@@ -346,9 +357,9 @@ class TabManager {
     if (this.activeId === id) {
       this.win.contentView.removeChildView(tab.view);
     }
-    tab.view.webContents.close();
     this.tabs.delete(id);
     this.order = this.order.filter((t) => t !== id);
+    this._disposeTab(tab);
 
     if (this.activeId === id) {
       const next = this.order[this.order.length - 1] || null;
@@ -356,6 +367,36 @@ class TabManager {
       if (next) this.activateTab(next);
     }
     this._emit();
+  }
+
+  _disposeTab(tab) {
+    const contents = tab.view.webContents;
+    for (const [event, listener] of tab._listeners) contents.removeListener(event, listener);
+    tab._listeners = [];
+    if (!contents.isDestroyed()) {
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      // A window that has already closed cannot wait on a page's unload prompt.
+      contents.close({ waitForBeforeUnload: false });
+    }
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.win.removeListener('resize', this._onResize);
+    this.win.removeListener('leave-full-screen', this._onLeaveFullScreen);
+    this.win.removeListener('closed', this._onWindowClosed);
+    if (!this.win.isDestroyed() && this.activeTab()) {
+      this.win.contentView.removeChildView(this.activeTab().view);
+    }
+    const tabs = [...this.tabs.values()];
+    this.tabs.clear();
+    this.order = [];
+    this.activeId = null;
+    this._htmlFullscreenTabId = null;
+    this._closedStack = [];
+    this.onTabUpdate = null;
+    for (const tab of tabs) this._disposeTab(tab);
   }
 
   reopenClosedTab() {
@@ -471,7 +512,7 @@ class TabManager {
   }
 
   _emit() {
-    if (this.onTabUpdate) this.onTabUpdate(this.serialize());
+    if (!this._disposed && this.onTabUpdate) this.onTabUpdate(this.serialize());
   }
 }
 

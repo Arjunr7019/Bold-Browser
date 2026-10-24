@@ -21,7 +21,8 @@ does not update already-installed copies of Bold Browser.
    Electron 42 and newer download the desktop binary on first use; prefetch it
    here so testing and offline packaging use the reviewed binary.
 4. Run `npm ls electron`, `npm test`, `npm run test:runtime:electron`,
-   `npm run test:adblock:electron`, and `npm run test:youtube:electron`.
+   `npm run test:windows:electron`, `npm run test:adblock:electron`, and
+   `npm run test:youtube:electron`.
    Electron tests must run as desktop Electron, with `ELECTRON_RUN_AS_NODE`
    unset. In PowerShell: `$env:ELECTRON_RUN_AS_NODE = $null`.
 5. Build and launch the Windows and Linux packages on their target platforms.
