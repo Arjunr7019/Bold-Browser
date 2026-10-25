@@ -15,7 +15,9 @@ function protectionForFrame(url, entry) {
 function registerYouTubeProtection(ipcMain, findEntry) {
   ipcMain.on('youtube:getProtection', (event) => {
     // Only known browser tabs and their main frame; no caller-supplied URL.
-    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+    // Privileged preload injection must respect the contents' JS policy.
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        event.sender.getLastWebPreferences().javascript === false) {
       event.returnValue = null;
       return;
     }

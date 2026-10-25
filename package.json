@@ -21,6 +21,7 @@
     "test:adblock:electron": "electron scripts/adblock-smoke.js",
     "test:youtube:electron": "electron scripts/youtube-smoke.js",
     "test:runtime:electron": "electron scripts/runtime-smoke.js",
+    "test:javascript:electron": "electron scripts/javascript-smoke.js",
     "test:windows:electron": "electron scripts/window-lifecycle-smoke.js"
   },
   "devDependencies": {

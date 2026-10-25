@@ -115,7 +115,7 @@ test('preload IPC rejects unknown tabs and subframes using the actual sender URL
   let handler;
   registerYouTubeProtection({ on: (_channel, fn) => { handler = fn; } }, () => null);
   const frame = { url: 'https://www.youtube.com/' };
-  const event = { senderFrame: frame, sender: { mainFrame: frame } };
+  const event = { senderFrame: frame, sender: { mainFrame: frame, getLastWebPreferences: () => ({ javascript: true }) } };
   handler(event);
   assert.equal(event.returnValue, null);
   registerYouTubeProtection({ on: (_channel, fn) => { handler = fn; } }, () => assert.fail('subframe consulted profile'));
@@ -128,13 +128,22 @@ test('synchronous preload IPC sends exactly one reply containing the protection 
     profile: { settings: { get: (_key, fallback) => fallback } } };
   registerYouTubeProtection({ on: (_channel, fn) => { handler = fn; } }, () => entry);
   const frame = { url: 'https://www.youtube.com/' };
-  const event = { senderFrame: frame, sender: { mainFrame: frame } };
+  const event = { senderFrame: frame, sender: { mainFrame: frame, getLastWebPreferences: () => ({ javascript: true }) } };
   const replies = [];
   Object.defineProperty(event, 'returnValue', { set(value) { replies.push(value); } });
   handler(event);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].enabled, true);
   assert.equal(replies[0].script, YOUTUBE_AD_SKIP_JS);
+});
+
+test('preload IPC does not inject scripts into contents with JavaScript disabled', () => {
+  let handler;
+  registerYouTubeProtection({ on: (_channel, fn) => { handler = fn; } }, () => assert.fail('disabled contents consulted profile'));
+  const frame = { url: 'https://www.youtube.com/' };
+  const event = { senderFrame: frame, sender: { mainFrame: frame, getLastWebPreferences: () => ({ javascript: false }) } };
+  handler(event);
+  assert.equal(event.returnValue, null);
 });
 
 test('YOUTUBE_AD_CSS and YOUTUBE_AD_SKIP_JS are non-empty fixed strings', () => {

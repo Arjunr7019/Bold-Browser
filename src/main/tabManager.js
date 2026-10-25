@@ -76,24 +76,27 @@ class TabManager {
     return `t${this._nextId++}`;
   }
 
-  createTab(url = DEFAULT_NEW_TAB_URL, { pinned = false, activate = true } = {}) {
-    if (this._disposed) return null;
-    const id = this._newId();
-    const view = new WebContentsView({
+  _createView(url) {
+    const internal = isBoldUrl(url);
+    return new WebContentsView({
       webPreferences: {
         session: this.profile.ses,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        // bold:// pages get a distinct preload with a (still narrow)
-        // settings/history/etc. bridge; every other tab gets the isolated
-        // tab-preload.js. Chosen once at creation time from the initial
-        // URL — see _wireEvents' will-navigate guard for why a
-        // page-triggered navigation can't retroactively gain this by
-        // navigating an ordinary tab to bold://later.
-        preload: isBoldUrl(url) ? INTERNAL_PRELOAD : TAB_PRELOAD,
+        // Immutable for this contents' lifetime. Existing website tabs
+        // keep their policy until closed/reopened. Internal browser UI
+        // always needs scripts, including Settings to turn them back on.
+        javascript: internal || this.profile.settings.get('javascriptEnabled', true) !== false,
+        preload: internal ? INTERNAL_PRELOAD : TAB_PRELOAD,
       },
     });
+  }
+
+  createTab(url = DEFAULT_NEW_TAB_URL, { pinned = false, activate = true } = {}) {
+    if (this._disposed) return null;
+    const id = this._newId();
+    const view = this._createView(url);
 
     const tab = {
       id,
@@ -105,7 +108,7 @@ class TabManager {
       muted: false,
       favicon: null,
       private: !this.profile.persistent,
-      _internalNavAllowed: isBoldUrl(url), // permits this first load only
+      _internalView: isBoldUrl(url),
     };
 
     this._wireEvents(tab);
@@ -196,20 +199,33 @@ class TabManager {
       this._applyBraveEngineCosmetics(tab);
     });
 
-    // Phase 18: don't let a page navigate itself (link click, JS
-    // location change) into a bold:// internal page — only an explicit,
-    // main-process-controlled navigate() call (address bar, an internal
-    // "Settings" button, or the tab's own initial creation URL) may load
-    // one. This is what actually prevents a malicious site from forging
-    // a link to bold://settings and having it load with internal
-    // privileges.
+    // Only main-process createTab/navigate calls may enter bold://.
+    // loadURL does not emit will-navigate, so no reusable permission flag
+    // is needed. Guard redirects too, including those after loadURL.
     on('will-navigate', (event) => {
-      const { url } = event;
-      if (!isBoldUrl(url)) return;
-      if (tab._internalNavAllowed) {
-        tab._internalNavAllowed = false; // one-shot, consumed here
-      } else {
+      if (isBoldUrl(event.url)) {
         event.preventDefault();
+      } else if (tab._internalView) {
+        event.preventDefault();
+        // Never let a website inherit the internal UI's JS exception.
+        // Defer destruction until Electron finishes dispatching this event.
+        queueMicrotask(() => {
+          if (this.tabs.get(tab.id) === tab && tab.view.webContents === wc) {
+            this._replaceTabView(tab, event.url);
+          }
+        });
+      }
+    });
+    on('will-redirect', (event) => {
+      if (isBoldUrl(event.url)) {
+        event.preventDefault();
+      } else if (event.isMainFrame && tab._internalView) {
+        event.preventDefault();
+        queueMicrotask(() => {
+          if (this.tabs.get(tab.id) === tab && tab.view.webContents === wc) {
+            this._replaceTabView(tab, event.url);
+          }
+        });
       }
     });
 
@@ -280,7 +296,7 @@ class TabManager {
     if (css) {
       tab.view.webContents.insertCSS(css).catch(() => {});
     }
-    if (resources.injected_script) {
+    if (resources.injected_script && tab.view.webContents.getLastWebPreferences().javascript !== false) {
       tab.view.webContents.executeJavaScript(resources.injected_script, true).catch(() => {});
     }
   }
@@ -443,8 +459,39 @@ class TabManager {
     if (!tab) return;
     const searchEngineUrl = this.profile.settings.get('searchEngineUrl', 'https://duckduckgo.com/?q=%s');
     const normalized = normalizeUrlOrSearch(url, searchEngineUrl);
-    if (isBoldUrl(normalized)) tab._internalNavAllowed = true; // one-shot, consumed in will-navigate
+    if (isBoldUrl(normalized) !== tab._internalView) {
+      this._replaceTabView(tab, normalized);
+      return;
+    }
     tab.view.webContents.loadURL(normalized);
+  }
+
+  _replaceTabView(tab, url) {
+    // The preload and JavaScript policy belong to a WebContents, not a
+    // URL. Cross the internal/website boundary using fresh contents, with
+    // fresh navigation history so Back cannot restore the other policy.
+    const view = this._createView(url);
+    const active = this.activeId === tab.id;
+    if (this._htmlFullscreenTabId === tab.id) {
+      this._htmlFullscreenTabId = null;
+      if (this.win.isFullScreen()) this.win.setFullScreen(false);
+    }
+    if (active) this.win.contentView.removeChildView(tab.view);
+    this._disposeTab(tab);
+    tab.view = view;
+    tab._internalView = isBoldUrl(url);
+    tab.url = url;
+    tab.title = url;
+    tab.loading = true;
+    tab.favicon = null;
+    view.webContents.setAudioMuted(tab.muted);
+    this._wireEvents(tab);
+    if (active) {
+      this.win.contentView.addChildView(view);
+      this._layoutActiveView();
+    }
+    view.webContents.loadURL(url);
+    this._emit();
   }
 
   goBack(id) {

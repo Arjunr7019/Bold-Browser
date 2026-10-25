@@ -2,12 +2,10 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-// This preload is attached to the WebContentsView that first loaded a
-// bold:// URL (see tabManager.js). If that same view later navigates to
-// an ordinary website, this script re-runs (Electron re-executes preload
-// per top-level navigation) — the check below means window.boldInternal
-// simply never gets exposed to non-bold: documents, regardless of what
-// this file was originally attached for.
+// Internal views get this preload; TabManager replaces the view when
+// navigating to an ordinary website so its JavaScript policy also changes.
+// Keep the protocol check as defense in depth: this bridge must never be
+// exposed to non-bold: documents, even if the preload is reused elsewhere.
 if (location.protocol === 'bold:') {
   contextBridge.exposeInMainWorld('boldInternal', {
     // Settings (Phase 17)
