@@ -204,8 +204,12 @@ logos, or trademarks are used.
 
 ## Running it
 
-Use Node.js 22.12 or newer to install dependencies. The browser uses Electron 45;
-the Electron desktop binary downloads on first use. To prefetch it for offline
+Use Node.js 24.22.1 or newer to install dependencies and run project tooling.
+The `.nvmrc` file selects 24.22.1 for development with compatible version managers.
+After switching Node versions, run `npm install` before starting the browser.
+The browser uses Electron 45, which [bundles its own Node.js runtime](https://www.electronjs.org/docs/latest/tutorial/tutorial-prerequisites);
+updating your system Node.js does not change the packaged browser's runtime.
+The Electron desktop binary downloads on first use. To prefetch it for offline
 development or packaging, run `npx --no-install install-electron` after installation.
 
 ```bash

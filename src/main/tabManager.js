@@ -46,6 +46,8 @@ class TabManager {
     this._nextId = 1;
     this._closedStack = []; // for reopen-closed-tab
     this._disposed = false;
+    // Native child views paint above the toolbar's HTML, regardless of CSS z-index.
+    this._chromePanelBottom = 0;
 
     // Which tab (if any) currently has an element in HTML5 fullscreen
     // (e.g. a YouTube video's fullscreen button) — see _wireEvents'
@@ -329,13 +331,21 @@ class TabManager {
     this._emit();
   }
 
+  setChromePanelBottom(bottom) {
+    if (this._disposed || this.win.isDestroyed() || !Number.isFinite(bottom) || bottom < 0) return;
+    const opening = this._chromePanelBottom === 0 && bottom > 0;
+    this._chromePanelBottom = Math.ceil(bottom);
+    this._layoutActiveView();
+    if (opening) this.win.webContents.focus();
+  }
+
   _layoutActiveView() {
     if (this._disposed || this.win.isDestroyed() || !this.activeId) return;
     const tab = this.tabs.get(this.activeId);
     if (!tab) return;
     const bounds = this.win.getContentBounds();
 
-    if (this._htmlFullscreenTabId === this.activeId) {
+    if (this._htmlFullscreenTabId === this.activeId && this._chromePanelBottom === 0) {
       // A page in this tab (e.g. YouTube's player) requested HTML5
       // fullscreen — cover the entire window, including the area where
       // the toolbar/tab strip normally sit. Those are just painted at
@@ -347,11 +357,12 @@ class TabManager {
       return;
     }
 
+    const top = Math.min(bounds.height, Math.max(TOOLBAR_HEIGHT, this._chromePanelBottom));
     tab.view.setBounds({
       x: 0,
-      y: TOOLBAR_HEIGHT,
+      y: top,
       width: bounds.width,
-      height: Math.max(0, bounds.height - TOOLBAR_HEIGHT),
+      height: Math.max(0, bounds.height - top),
     });
   }
 

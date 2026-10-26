@@ -171,7 +171,10 @@ html, body {
   position: absolute;
   top: 78px;
   right: 8px;
-  width: 260px;
+  width: min(260px, calc(100vw - 16px));
+  max-height: max(0px, calc(100vh - 94px));
+  overflow: auto;
+  overflow-wrap: anywhere;
   background: var(--bg-panel);
   color: var(--text);
   border: 1px solid var(--border);

@@ -7,7 +7,7 @@
   "license": "UNLICENSED",
   "private": true,
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.22.1"
   },
   "scripts": {
     "start": "electron .",
@@ -22,7 +22,8 @@
     "test:youtube:electron": "electron scripts/youtube-smoke.js",
     "test:runtime:electron": "electron scripts/runtime-smoke.js",
     "test:javascript:electron": "electron scripts/javascript-smoke.js",
-    "test:windows:electron": "electron scripts/window-lifecycle-smoke.js"
+    "test:windows:electron": "electron scripts/window-lifecycle-smoke.js",
+    "test:panels:electron": "electron scripts/panels-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",

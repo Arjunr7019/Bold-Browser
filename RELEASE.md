@@ -16,7 +16,8 @@ does not update already-installed copies of Bold Browser.
 2. Review Electron's [breaking changes](https://www.electronjs.org/docs/latest/breaking-changes)
    for every major crossed. Install the reviewed version with
    `npm install --save-dev electron@<version>`, and commit both `package.json`
-   and `package-lock.json`. Use Node.js 22.12 or newer for dependency installation.
+   and `package-lock.json`. Use Node.js 24.22.1 or newer for dependency installation;
+   `.nvmrc` records the development version.
 3. Run `npm ci` to verify the lockfile, then `npx --no-install install-electron`.
    Electron 42 and newer download the desktop binary on first use; prefetch it
    here so testing and offline packaging use the reviewed binary.

@@ -213,6 +213,10 @@ function createWindow({ incognito = false, show = true } = {}) {
   windows.set(win.id, { win, tabManager, profile, adblock, cosmetic, brave, incognito });
   downloadsByWindow.set(win.id, []);
 
+  // A reload or renderer failure must not leave an invisible panel's space reserved.
+  win.webContents.on('did-start-loading', () => tabManager.setChromePanelBottom(0));
+  win.webContents.on('render-process-gone', () => tabManager.setChromePanelBottom(0));
+
   win.webContents.on('did-finish-load', () => {
     const startupBehavior = profile.settings.get('startupBehavior', 'homepage');
     const homepage = profile.settings.get('homepage', 'https://example.com');
@@ -349,6 +353,12 @@ function refreshYouTubeProtectionForProfile(profile) {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('chrome:setPanelBottom', (e, bottom) => {
+    const entry = windowEntryFor(e);
+    // Only this window's toolbar may reserve native layout space.
+    if (!entry || e.sender !== entry.win.webContents || e.senderFrame !== e.sender.mainFrame) return;
+    entry.tabManager.setChromePanelBottom(bottom);
+  });
   registerYouTubeProtection(ipcMain, (contents) => {
     for (const entry of windows.values()) {
       for (const tab of entry.tabManager.tabs.values()) {

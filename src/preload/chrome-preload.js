@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   // Windows
   newWindow: () => ipcRenderer.invoke('window:new'),
   newIncognitoWindow: () => ipcRenderer.invoke('window:newIncognito'),
+  setPanelBottom: (bottom) => ipcRenderer.invoke('chrome:setPanelBottom', bottom),
 
   // Permission prompts (Phase 14)
   respondPermission: (id, decision, remember) => ipcRenderer.invoke('permission:respond', id, decision, remember),

@@ -25,6 +25,25 @@ const btnPermissionBlock = document.getElementById('btnPermissionBlock');
 
 let latestState = { activeId: null, tabs: [] };
 
+// CSS stacking cannot cover a tab's native WebContentsView. Reserve space
+// through the main process, including a small gap for the panel shadow.
+let lastPanelBottom = null;
+function syncPanelBounds() {
+  const visiblePanels = [shieldsPanel, permissionPanel].filter(panel => !panel.classList.contains('hidden'));
+  const bottom = visiblePanels.length
+    ? Math.ceil(Math.max(...visiblePanels.map(panel => panel.getBoundingClientRect().bottom)) + 16)
+    : 0;
+  if (bottom === lastPanelBottom) return;
+  lastPanelBottom = bottom;
+  window.boldBrowser.setPanelBottom(bottom);
+}
+
+const panelResizeObserver = new ResizeObserver(syncPanelBounds);
+panelResizeObserver.observe(shieldsPanel);
+panelResizeObserver.observe(permissionPanel);
+window.addEventListener('resize', syncPanelBounds);
+syncPanelBounds();
+
 function applyTheme(theme) {
   const isDark = theme === 'dark';
   document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
@@ -103,8 +122,31 @@ addressBar.addEventListener('keydown', (ev) => {
 });
 
 btnShields.addEventListener('click', async () => {
+  if (currentPermissionRequest) return;
   shieldsPanel.classList.toggle('hidden');
-  if (!shieldsPanel.classList.contains('hidden')) await refreshShieldsIfOpen();
+  const open = !shieldsPanel.classList.contains('hidden');
+  btnShields.setAttribute('aria-expanded', String(open));
+  syncPanelBounds();
+  if (open) {
+    chkSiteEnabled.focus();
+    await refreshShieldsIfOpen();
+  }
+});
+
+function closeShields() {
+  shieldsPanel.classList.add('hidden');
+  btnShields.setAttribute('aria-expanded', 'false');
+  syncPanelBounds();
+}
+
+document.addEventListener('pointerdown', (event) => {
+  if (!shieldsPanel.contains(event.target) && !btnShields.contains(event.target)) closeShields();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !shieldsPanel.classList.contains('hidden')) {
+    closeShields();
+    btnShields.focus();
+  }
 });
 
 async function refreshShieldsIfOpen() {
@@ -152,16 +194,23 @@ window.boldBrowser.onPermissionCancelled((id) => {
     currentPermissionRequest = null;
     permissionPanel.classList.add('hidden');
     showNextPermissionPrompt();
+    syncPanelBounds();
   }
 });
 
 function showNextPermissionPrompt() {
-  if (currentPermissionRequest || permissionQueue.length === 0) return;
+  if (currentPermissionRequest) return;
+  btnShields.disabled = permissionQueue.length > 0;
+  if (permissionQueue.length === 0) return;
   currentPermissionRequest = permissionQueue.shift();
   permissionText.textContent = `${currentPermissionRequest.origin} wants to ${currentPermissionRequest.label}.`;
   permissionRemember.checked = false;
   shieldsPanel.classList.add('hidden');
+  btnShields.setAttribute('aria-expanded', 'false');
+  btnShields.disabled = true;
   permissionPanel.classList.remove('hidden');
+  syncPanelBounds();
+  btnPermissionBlock.focus();
 }
 
 function respondToCurrentPermission(decision) {
@@ -170,6 +219,7 @@ function respondToCurrentPermission(decision) {
   currentPermissionRequest = null;
   permissionPanel.classList.add('hidden');
   showNextPermissionPrompt();
+  syncPanelBounds();
 }
 
 btnPermissionAllow.addEventListener('click', () => respondToCurrentPermission('granted'));
