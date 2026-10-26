@@ -244,6 +244,11 @@ windows while another window remains open. It verifies tab destruction, pending
 permission cancellation, listener cleanup, and private-session data cleanup using
 hidden windows and isolated profiles.
 
+`npm run test:internal:electron` checks address-bar navigation from websites to
+Settings, About, and Extensions, including mixed-case internal URLs and returning
+to websites. It verifies bridge isolation and preserves tab identity and flags
+in normal/private windows with website JavaScript enabled or disabled.
+
 `npm run test:adblock:electron` also checks Chromium cancellation and protection
 switches in hidden normal/private windows against a local server. It uses an
 isolated profile under `build/adblock-smoke`.

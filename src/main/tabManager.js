@@ -16,7 +16,13 @@ const INTERNAL_PRELOAD = path.join(__dirname, '..', 'preload', 'internal-preload
 const DEFAULT_NEW_TAB_URL = 'https://www.google.com/';
 
 function isBoldUrl(url) {
-  return typeof url === 'string' && url.startsWith('bold://');
+  // Match Chromium's protocol handling, including mixed-case schemes and
+  // surrounding whitespace, before choosing a preload or crossing view types.
+  try {
+    return typeof url === 'string' && new URL(url).protocol === 'bold:';
+  } catch {
+    return false;
+  }
 }
 
 /**

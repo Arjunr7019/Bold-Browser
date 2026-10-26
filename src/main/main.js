@@ -311,7 +311,16 @@ function registerShortcuts(win, tabManager) {
 
 function windowEntryFor(event) {
   const winId = BrowserWindow.fromWebContents(event.sender)?.id;
-  return windows.get(winId);
+  const entry = windows.get(winId);
+  if (entry) return entry;
+  // A replacement view can load an internal page while its tab is inactive.
+  // Detached views have no native BrowserWindow owner, but still need their
+  // own profile's settings and other internal IPC data to initialize the UI.
+  for (const candidate of windows.values()) {
+    if ([...candidate.tabManager.tabs.values()].some(tab => tab.view.webContents === event.sender)) {
+      return candidate;
+    }
+  }
 }
 
 /** True if the IPC call came from either the toolbar/chrome window itself

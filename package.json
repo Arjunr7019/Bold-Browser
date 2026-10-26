@@ -23,7 +23,8 @@
     "test:runtime:electron": "electron scripts/runtime-smoke.js",
     "test:javascript:electron": "electron scripts/javascript-smoke.js",
     "test:windows:electron": "electron scripts/window-lifecycle-smoke.js",
-    "test:panels:electron": "electron scripts/panels-smoke.js"
+    "test:panels:electron": "electron scripts/panels-smoke.js",
+    "test:internal:electron": "electron scripts/internal-navigation-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",
