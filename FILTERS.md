@@ -45,6 +45,13 @@ node scripts/postinstall.js
 If npm previously omitted the optional package, install it again after setting
 up the toolchain. The postinstall self-test prints whether native blocking works.
 
+If npm reports that the addon's install script requires approval, run
+`npm install-scripts approve adblock-rs`, then `npm rebuild adblock-rs` and
+`node scripts/postinstall.js`. For this local archive, npm records an absolute
+path in `package.json` under `allowScripts`; that approval applies to the current
+checkout and should not be committed as shared configuration. Approval permits
+the build script to run; Rust and the native linker are still required.
+
 The addon uses Neon `napi-1` (Node-API), not a Node/V8-version-specific ABI.
 It does not need `electron-rebuild`. Packaging unpacks its native files from
 ASAR. The compiler is needed when building the addon, not by end users of a
