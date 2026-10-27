@@ -95,6 +95,10 @@ function render(state) {
 }
 
 window.boldBrowser.onTabsUpdate(render);
+window.boldBrowser.onFocusAddressBar(() => {
+  addressBar.focus();
+  addressBar.select();
+});
 
 btnNewTab.addEventListener('click', () => window.boldBrowser.newTab());
 btnNewIncognito.addEventListener('click', () => window.boldBrowser.newIncognitoWindow());

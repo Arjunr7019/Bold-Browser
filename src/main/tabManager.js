@@ -40,10 +40,11 @@ class TabManager {
    *   current Brave adblock-rust Engine for this profile, or null if
    *   unavailable/not built. See adblock/braveEngine.js.
    */
-  constructor(win, profile, { onTabUpdate, cosmetic, brave }) {
+  constructor(win, profile, { onTabUpdate, onBeforeInput, cosmetic, brave }) {
     this.win = win;
     this.profile = profile;
     this.onTabUpdate = onTabUpdate;
+    this.onBeforeInput = onBeforeInput || null;
     this.cosmetic = cosmetic || null;
     this.brave = brave || null;
     this.tabs = new Map(); // id -> { id, view, url, title, loading, pinned, muted, favicon }
@@ -136,6 +137,10 @@ class TabManager {
       tab._listeners.push([event, listener]);
       wc.on(event, listener);
     };
+
+    // Every view, including internal/website replacements, shares its
+    // window's shortcuts. Disposal removes this listener with the others.
+    if (this.onBeforeInput) on('before-input-event', this.onBeforeInput);
 
     on('did-start-loading', () => {
       tab.loading = true;
@@ -434,6 +439,7 @@ class TabManager {
     this._htmlFullscreenTabId = null;
     this._closedStack = [];
     this.onTabUpdate = null;
+    this.onBeforeInput = null;
     for (const tab of tabs) this._disposeTab(tab);
   }
 

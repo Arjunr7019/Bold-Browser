@@ -178,7 +178,9 @@ function createWindow({ incognito = false, show = true } = {}) {
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
+  const onBeforeInput = (event, input) => handleShortcut(win, tabManager, event, input);
   const tabManager = new TabManager(win, profile, {
+    onBeforeInput,
     onTabUpdate: (state) => {
       if (!win.isDestroyed()) win.webContents.send('tabs:update', state);
     },
@@ -223,7 +225,7 @@ function createWindow({ incognito = false, show = true } = {}) {
     tabManager.createTab(startupBehavior === 'homepage' ? homepage : DEFAULT_NEW_TAB_URL);
   });
 
-  registerShortcuts(win, tabManager);
+  win.webContents.on('before-input-event', onBeforeInput);
 
   win.on('closed', () => {
     permissionPrompts.cancelForWindow(win);
@@ -269,44 +271,45 @@ function openExtensionPopupWindow(profile, popupUrl, parentWin) {
   return popupWin;
 }
 
-function registerShortcuts(win, tabManager) {
-  win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return;
+function handleShortcut(win, tabManager, event, input) {
+  if (input.type !== 'keyDown' || input.alt) return;
 
-    // F12 has no modifier — check it before the ctrlOrCmd-only checks below.
-    if (input.key === 'F12') {
-      const active = tabManager.activeTab();
-      if (active) tabManager.toggleDevTools(active.id);
-      return;
-    }
-
-    const ctrlOrCmd = input.control || input.meta;
-    if (!ctrlOrCmd) return;
-
-    const key = input.key.toLowerCase();
-    if (key === 't' && !input.shift) {
-      tabManager.createTab(DEFAULT_NEW_TAB_URL);
-    } else if (key === 'w' && !input.shift) {
-      const active = tabManager.activeTab();
-      if (active) tabManager.closeTab(active.id);
-    } else if (key === 't' && input.shift) {
-      tabManager.reopenClosedTab();
-    } else if (key === 'i' && input.shift) {
-      const active = tabManager.activeTab();
-      if (active) tabManager.toggleDevTools(active.id);
-    } else if (key === 'l') {
+  const key = input.key.toLowerCase();
+  const ctrlOrCmd = input.control || input.meta;
+  const active = tabManager.activeTab();
+  let action;
+  if (key === 'f12' && !ctrlOrCmd && !input.shift) {
+    action = () => { if (active) tabManager.toggleDevTools(active.id); };
+  } else if (!ctrlOrCmd) {
+    return;
+  } else if (key === 't' && !input.shift) {
+    action = () => tabManager.createTab(DEFAULT_NEW_TAB_URL);
+  } else if (key === 'w' && !input.shift) {
+    action = () => { if (active) tabManager.closeTab(active.id); };
+  } else if (key === 't' && input.shift) {
+    action = () => tabManager.reopenClosedTab();
+  } else if (key === 'i' && input.shift) {
+    action = () => { if (active) tabManager.toggleDevTools(active.id); };
+  } else if (key === 'l') {
+    action = () => {
+      win.webContents.focus();
       win.webContents.send('focus-address-bar');
-    } else if (key === 'r') {
-      const active = tabManager.activeTab();
-      if (active) tabManager.reload(active.id);
-    } else if (key === ',') {
-      tabManager.createTab('bold://settings');
-    } else if (key === 'tab' && input.shift) {
-      tabManager.switchToPrevious();
-    } else if (key === 'tab' && !input.shift) {
-      tabManager.switchToNext();
-    }
-  });
+    };
+  } else if (key === 'r') {
+    action = () => { if (active) tabManager.reload(active.id); };
+  } else if (key === ',') {
+    action = () => tabManager.createTab('bold://settings');
+  } else if (key === 'tab' && input.shift) {
+    action = () => tabManager.switchToPrevious();
+  } else if (key === 'tab') {
+    action = () => tabManager.switchToNext();
+  }
+
+  if (!action) return;
+  // Cancel both page key handling and menu accelerators before taking an
+  // action that can close or replace the contents dispatching this event.
+  event.preventDefault();
+  action();
 }
 
 function windowEntryFor(event) {

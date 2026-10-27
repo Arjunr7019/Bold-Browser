@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   setSetting: (key, value) => ipcRenderer.invoke('settings:set', key, value),
 
   // Subscriptions (main -> renderer push updates)
+  onFocusAddressBar: (cb) => ipcRenderer.on('focus-address-bar', () => cb()),
   onTabsUpdate: (cb) => ipcRenderer.on('tabs:update', (_e, state) => cb(state)),
   onDownloadUpdate: (cb) => ipcRenderer.on('downloads:update', (_e, record) => cb(record)),
   onSettingsUpdate: (cb) => ipcRenderer.on('settings:update', (_e, payload) => cb(payload)),
