@@ -210,6 +210,11 @@ class TabManager {
     // Only main-process createTab/navigate calls may enter bold://.
     // loadURL does not emit will-navigate, so no reusable permission flag
     // is needed. Guard redirects too, including those after loadURL.
+    on('will-frame-navigate', (event) => {
+      // will-navigate only covers the main frame. Child frames must not
+      // load internal pages either, even inside an internal tab.
+      if (!event.isMainFrame && isBoldUrl(event.url)) event.preventDefault();
+    });
     on('will-navigate', (event) => {
       if (isBoldUrl(event.url)) {
         event.preventDefault();

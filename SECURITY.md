@@ -12,7 +12,8 @@
 - `bold://` pages can only ever be reached via an explicit,
   main-process-controlled navigation (address bar, the Settings button,
   a tab's initial creation URL) — never a page-triggered link click or
-  `location.href` change. See `tabManager.js`'s `will-navigate` handler
+  `location.href` change, subframe navigation, or server redirect. See
+  `tabManager.js`'s `will-navigate`, `will-frame-navigate`, and `will-redirect` handlers
   and `docs/architecture.md`'s "bold:// scheme" section.
 - Downloaded file paths are always derived from a sanitized bare
   filename joined to the downloads directory (user-configurable via

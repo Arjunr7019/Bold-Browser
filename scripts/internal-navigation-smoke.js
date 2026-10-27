@@ -23,9 +23,14 @@ async function until(check, message) {
   throw new Error(message);
 }
 function configure(ses) {
-  ses.protocol.handle('https', () => new Response('<!doctype html><title>Website fixture</title><body>Website</body>', {
-    headers: { 'content-type': 'text/html' },
-  }));
+  ses.protocol.handle('https', request => {
+    if (new URL(request.url).pathname === '/redirect-internal') {
+      return Response.redirect('bold://settings/');
+    }
+    return new Response('<!doctype html><title>Website fixture</title><body>Website</body>', {
+      headers: { 'content-type': 'text/html' },
+    });
+  });
 }
 async function inspect(contents, expression) {
   contents.debugger.attach('1.3');
@@ -63,6 +68,85 @@ async function checkInternal(tab, page) {
     extensions: 'document.getElementById("extList").textContent.includes("No extensions loaded yet")',
   };
   await until(() => contents.executeJavaScript(initialized[page]), `${page} UI failed to initialize`);
+}
+
+async function blockedNavigation(contents, eventName, isMainFrame, trigger) {
+  const navigation = once(contents, eventName, { signal: AbortSignal.timeout(4000) });
+  const [[event]] = await Promise.all([navigation, trigger()]);
+  assert.equal(event.url, 'bold://settings/');
+  assert.equal(event.isMainFrame, isMainFrame);
+  assert.equal(event.defaultPrevented, true, `${eventName} must block internal navigation`);
+}
+
+async function checkNavigationPolicy(manager, win, javascript) {
+  // Reproduce an internal-created tab leaving for a website, then trying
+  // to re-enter internal UI from page script. Exercise both exit paths.
+  for (const pageControlledExit of [false, true]) {
+    const tab = manager.createTab('bold://settings');
+    await once(tab.view.webContents, 'did-finish-load');
+    await checkInternal(tab, 'settings');
+    const internalContents = tab.view.webContents;
+
+    // Internal-to-internal page navigation is also denied, without
+    // interfering with the explicit address-bar path tested above.
+    await blockedNavigation(internalContents, 'will-navigate', true, () =>
+      internalContents.executeJavaScript('location.href = "bold://settings/"; true'));
+
+    if (pageControlledExit) {
+      await internalContents.executeJavaScript('location.href = "https://fixture.test/"; true');
+      await until(() => tab.view.webContents !== internalContents && !tab.loading,
+        'Page-controlled exit did not replace internal contents');
+    } else {
+      await address(win, tab, 'https://fixture.test/');
+    }
+    await until(() => internalContents.isDestroyed(), 'Internal contents survived website navigation');
+    const contents = tab.view.webContents;
+    assert.equal(contents.getLastWebPreferences().javascript, javascript);
+
+    const internalCommits = [];
+    contents.on('did-frame-navigate', (_event, url) => {
+      if (new URL(url).protocol === 'bold:') internalCommits.push(url);
+    });
+    // DevTools evaluation lets these policy checks run with website JS
+    // disabled too; these still exercise Chromium's renderer navigation.
+    const run = script => inspect(contents, `${script}; true`);
+    for (const script of [
+      'location.href = "BoLd://settings/"',
+      'const link = document.createElement("a"); link.href = "bold://settings/"; document.body.append(link); link.click()',
+    ]) {
+      await blockedNavigation(contents, 'will-navigate', true, () => run(script));
+    }
+    await blockedNavigation(contents, 'will-frame-navigate', false, () => run(
+      'const frame = document.createElement("iframe"); frame.src = "bold://settings/"; document.body.append(frame)'));
+
+    // Server redirects must be denied even when the original HTTPS load
+    // was explicitly requested by the main process.
+    await blockedNavigation(contents, 'will-redirect', true, () => run(
+      'location.href = "https://fixture.test/redirect-internal"'));
+    await blockedNavigation(contents, 'will-redirect', true, () =>
+      contents.loadURL('https://fixture.test/redirect-internal').catch(error => {
+        // Intercepted protocols can report ERR_FAILED when their redirect
+        // is cancelled; ordinary network loads report ERR_ABORTED.
+        assert.ok(['ERR_ABORTED', 'ERR_FAILED'].includes(error.code), error.message);
+      }));
+    await until(() => !tab.loading, 'Blocked main-process redirect did not settle');
+    assert.notEqual(new URL(contents.getURL()).protocol, 'bold:');
+    // A failed load may show the browser's data: error page. Restore the
+    // website before testing child-frame redirects and window.open.
+    await address(win, tab, 'https://fixture.test/');
+    await blockedNavigation(contents, 'will-redirect', false, () => run(
+      'const redirectFrame = document.createElement("iframe"); redirectFrame.src = "https://fixture.test/redirect-internal"; document.body.append(redirectFrame)'));
+
+    const order = [...manager.order];
+    await run('window.open("bold://settings/")');
+    await pause(50);
+    assert.deepEqual(manager.order, order, 'Internal popup created a tab');
+    assert.deepEqual(internalCommits, [], 'An internal document committed');
+    assert.equal(tab.view.webContents, contents);
+    assert.equal(contents.getURL(), 'https://fixture.test/');
+    assert.equal(await inspect(contents, 'typeof window.boldInternal'), 'undefined');
+    manager.closeTab(tab.id);
+  }
 }
 
 app.whenReady().then(async () => {
@@ -122,9 +206,10 @@ app.whenReady().then(async () => {
       const direct = manager.createTab('BOLD://about');
       await once(direct.view.webContents, 'did-finish-load');
       await checkInternal(direct, 'about');
+      await checkNavigationPolicy(manager, win, javascript);
       win.destroy();
       if (incognito) await profile.dispose();
-      console.log(`PASS ${incognito ? 'private' : 'normal'}, website JavaScript ${javascript ? 'on' : 'off'}: address-bar Settings/About/Extensions, mixed-case schemes, bridge isolation, tab flags and background/direct creation`);
+      console.log(`PASS ${incognito ? 'private' : 'normal'}, website JavaScript ${javascript ? 'on' : 'off'}: address-bar Settings/About/Extensions, mixed-case schemes, bridge isolation, tab flags, background/direct creation, internal-created tab exits, blocked page/frame/popup/redirect navigation`);
     }
   }
   clearTimeout(deadline);

@@ -152,10 +152,15 @@ Two things stop a website from ever loading one of these pages with
 internal privilege (Phase 18's "don't let websites register or spoof
 these schemes," generalized to "don't let them navigate to these pages
 either"):
-1. `tabManager.js`'s `will-navigate` handler blocks any renderer-initiated
-   navigation to `bold://` unless a one-shot `_internalNavAllowed` flag
-   was just armed by an explicit main-process call (`navigate()` from the
-   address bar / Settings button, or the tab's own initial creation URL).
+1. `tabManager.js` blocks renderer-initiated navigation to `bold://`
+   unconditionally: `will-navigate` covers the main frame,
+   `will-frame-navigate` covers child frames, and `will-redirect` covers
+   server redirects in either. Explicit main-process calls use `loadURL`,
+   which does not emit `will-navigate` or `will-frame-navigate`, and need
+   no one-shot allowance. Redirects after `loadURL` are still checked.
+   Crossing between internal and website URLs replaces the tab's contents
+   and navigation history, keeping the preload and JavaScript policy
+   appropriate to each view.
 2. Even if a tab's `WebContentsView` was originally created for a
    `bold://` page (and so has `internal-preload.js` attached), that
    preload only calls `contextBridge.exposeInMainWorld` when
