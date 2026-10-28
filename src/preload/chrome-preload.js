@@ -10,7 +10,7 @@ const { contextBridge, ipcRenderer } = require('electron');
  * tab-preload.js for that boundary, which stays empty).
  */
 contextBridge.exposeInMainWorld('boldBrowser', {
-  // Tab actions
+  // Tab actions (creation resolves to { id }, or null if unavailable)
   newTab: (url) => ipcRenderer.invoke('tabs:new', url),
   closeTab: (id) => ipcRenderer.invoke('tabs:close', id),
   activateTab: (id) => ipcRenderer.invoke('tabs:activate', id),
@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('boldBrowser', {
   stop: (id) => ipcRenderer.invoke('nav:stop', id),
   toggleDevTools: (id) => ipcRenderer.invoke('nav:toggleDevTools', id),
 
-  // Windows
+  // Windows (creation resolves to { id })
   newWindow: () => ipcRenderer.invoke('window:new'),
   newIncognitoWindow: () => ipcRenderer.invoke('window:newIncognito'),
   setPanelBottom: (bottom) => ipcRenderer.invoke('chrome:setPanelBottom', bottom),

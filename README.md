@@ -217,6 +217,9 @@ npm install
 npm start
 ```
 
+The npm launch commands clear inherited `ELECTRON_RUN_AS_NODE` for the browser
+process, so editor terminals cannot accidentally start it in Node mode.
+
 The supplied `adblock-rs` source is an optional dependency. Building it requires
 Rust and a native linker; see [FILTERS.md](FILTERS.md). Without those tools,
 the browser uses Ghostery and the bundled full filter lists. The startup log
@@ -233,6 +236,10 @@ npm test
 
 Runs network, cosmetic, list-cache/update, session-bridge, and extension tests.
 Native integration coverage is skipped explicitly when the Rust binary is absent.
+
+`npm run test:startup:electron` loads the package entry and checks startup,
+the homepage, toolbar IPC and internal pages using a hidden window and an isolated profile.
+Add `-- --visible` to also check native window visibility and toolbar painting.
 
 `npm run test:runtime:electron` verifies the actual Electron binary against the
 lockfile and checks tab navigation/history, internal pages, sandboxed preloads,

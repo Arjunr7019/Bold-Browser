@@ -32,46 +32,57 @@ Reload the page after changing protection to re-fetch previously blocked assets.
 
 ## Building the supplied Rust addon
 
-The archive pins Rust 1.98 via `rust-toolchain.toml`. A compatible Rust toolchain
-and native linker are prerequisites. On Windows, use Visual Studio Build Tools
-with the C++ workload and Windows SDK. Then run:
+The archive pins Rust 1.98 via `rust-toolchain.toml`. On Windows x64, the
+project's build command uses Rust's GNU toolchain and its bundled linker.
+Visual Studio and the Windows SDK are not required for this addon. Install
+[Rustup](https://rust-lang.org/tools/install/) if needed, then run:
 
 ```sh
+rustup toolchain install 1.98-x86_64-pc-windows-gnu --profile minimal
 npm install --include=optional
-npm rebuild adblock-rs
-node scripts/postinstall.js
+npm run build:adblock
 ```
 
-If npm previously omitted the optional package, install it again after setting
-up the toolchain. The postinstall self-test prints whether native blocking works.
+`build:adblock` selects GNU only for its child process, without changing your
+global Rust default or the upstream source. It uses the supplied Cargo lockfile,
+copies the compiled addon to `node_modules/adblock-rs/js/index.node`, and fails
+if the native blocking self-test fails. On other platforms it uses Rust 1.98
+with the platform's native linker. `RUSTUP_TOOLCHAIN` can override the selection.
 
-If npm reports that the addon's install script requires approval, run
-`npm install-scripts approve adblock-rs`, then `npm rebuild adblock-rs` and
-`node scripts/postinstall.js`. For this local archive, npm records an absolute
-path in `package.json` under `allowScripts`; that approval applies to the current
-checkout and should not be committed as shared configuration. Approval permits
-the build script to run; Rust and the native linker are still required.
+If npm previously omitted the optional package, install it again. If npm blocks
+the upstream install script, you can install without scripts and explicitly
+build this addon:
+
+```sh
+npm install --include=optional --ignore-scripts
+npm run build:adblock
+```
+
+The upstream install script may still select your default MSVC toolchain;
+`npm run build:adblock` is the explicit GNU build path on Windows x64.
 
 The addon uses Neon `napi-1` (Node-API), not a Node/V8-version-specific ABI.
 It does not need `electron-rebuild`. Packaging unpacks its native files from
 ASAR. The compiler is needed when building the addon, not by end users of a
 packaged application containing the built binary.
 
-On the current development machine, Rust and a C/C++ linker are absent, so the
-working, tested runtime is Ghostery. Native-specific tests are explicitly
-skipped when the binary is unavailable.
+If a native binary is unavailable, the browser continues with Ghostery.
+`node scripts/postinstall.js --require-native` verifies native blocking with
+a failing exit status when the addon cannot load or its self-test fails.
 
 ## Verification
 
 ```sh
 npm test
 npm run test:adblock:electron
+npm run test:adblock:electron -- --require-native
 ```
 
 The Electron smoke test uses hidden windows, an isolated profile under
 `build/adblock-smoke`, and a local HTTP server. It checks actual Chromium
 cancellation, allowed requests, both switches, counters, normal sessions, and
 private sessions without depending on external DNS failures.
+The `--require-native` variant fails instead of accepting the Ghostery fallback.
 
 ## Scope
 

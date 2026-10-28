@@ -31,6 +31,9 @@ app.whenReady().then(async () => {
     lists: [{ id: 'easylist' }, { id: 'easyprivacy' }] });
   const text = flm.loadAvailableText() + '\n/ads-probe.js$script';
   const rust = native.buildEngine(text);
+  if (process.argv.includes('--require-native')) {
+    assert.ok(rust, 'Rust engine required: ' + (native.getLoadError()?.message || 'engine unavailable'));
+  }
 
   for (const partition of ['persist:smoke-normal', 'smoke-private']) {
     const ses = session.fromPartition(partition);

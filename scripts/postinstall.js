@@ -12,5 +12,7 @@ try {
   console.log('[adblock] Rust engine loaded and passed its blocking self-test.');
 } catch (error) {
   console.warn('[adblock] Rust engine unavailable: ' + error.message);
-  console.warn('[adblock] Using the full-syntax Ghostery fallback. See FILTERS.md for Rust build prerequisites.');
+  console.warn('[adblock] Build the native engine with npm run build:adblock. See FILTERS.md for prerequisites.');
+  console.warn('[adblock] Using the full-syntax Ghostery fallback.');
+  if (process.argv.includes('--require-native')) process.exitCode = 1;
 }

@@ -379,7 +379,11 @@ function registerIpcHandlers() {
     }
     return null;
   });
-  ipcMain.handle('tabs:new', (e, url) => windowEntryFor(e)?.tabManager.createTab(url || DEFAULT_NEW_TAB_URL));
+  // Native views/windows stay in the main process; invoke replies contain IDs only.
+  ipcMain.handle('tabs:new', (e, url) => {
+    const tab = windowEntryFor(e)?.tabManager.createTab(url || DEFAULT_NEW_TAB_URL);
+    return tab ? { id: tab.id } : null;
+  });
   ipcMain.handle('tabs:close', (e, id) => windowEntryFor(e)?.tabManager.closeTab(id));
   ipcMain.handle('tabs:activate', (e, id) => windowEntryFor(e)?.tabManager.activateTab(id));
   ipcMain.handle('tabs:duplicate', (e, id) => windowEntryFor(e)?.tabManager.duplicateTab(id));
@@ -394,8 +398,8 @@ function registerIpcHandlers() {
   ipcMain.handle('nav:stop', (e, id) => windowEntryFor(e)?.tabManager.stop(id));
   ipcMain.handle('nav:toggleDevTools', (e, id) => windowEntryFor(e)?.tabManager.toggleDevTools(id));
 
-  ipcMain.handle('window:new', () => createWindow({ incognito: false }));
-  ipcMain.handle('window:newIncognito', () => createWindow({ incognito: true }));
+  ipcMain.handle('window:new', () => ({ id: createWindow({ incognito: false }).id }));
+  ipcMain.handle('window:newIncognito', () => ({ id: createWindow({ incognito: true }).id }));
 
   ipcMain.handle('adblock:getState', (e) => {
     const entry = windowEntryFor(e);
@@ -582,13 +586,18 @@ function safeHost(url) {
   }
 }
 
-if (require.main === module) {
+// Called explicitly by bootstrap.js. Electron's default-app loader can
+// keep require.main pointed at its own "electron" module, even for the
+// app entry file, so require.main === module is not a startup signal.
+function startApp() {
   app.whenReady().then(() => {
     registerBoldProtocolHandlerForSession(session.defaultSession);
     registerIpcHandlers();
     createWindow();
     if (!braveEngine.isAvailable()) {
-      console.warn('[adblock] Rust unavailable; using full-syntax Ghostery:', braveEngine.getLoadError()?.message);
+      console.info('[adblock] Using Ghostery (optional Rust engine unavailable).');
+    } else {
+      console.info('[adblock] Using Brave Rust engine.');
     }
     void refreshFilterLists({ onlyStale: true });
     const refreshTimer = setInterval(() => { void refreshFilterLists({ onlyStale: true }); }, UPDATE_INTERVAL_MS);
@@ -604,7 +613,7 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createWindow, registerIpcHandlers, windowEntryFor };
+module.exports = { startApp, createWindow, registerIpcHandlers, windowEntryFor };
 
 // Defense-in-depth alongside sandbox:true / contextIsolation:true above —
 // explicitly deny attaching webviews.
