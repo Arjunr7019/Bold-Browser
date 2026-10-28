@@ -2,7 +2,30 @@
 
 const path = require('path');
 const fs = require('fs');
-const { app, dialog } = require('electron');
+const { app } = require('electron');
+
+// Normal windows share a session. Keep one native listener and route each
+// download to one live window subscriber, using its requesting contents.
+const sessions = new WeakMap();
+
+function sessionDownloads(ses) {
+  let state = sessions.get(ses);
+  if (!state) {
+    const subscribers = new Set();
+    const onDownload = (_event, item, contents) => {
+      for (const subscriber of subscribers) {
+        if (subscriber.ownsWebContents(contents)) {
+          subscriber.handleDownload(item);
+          break;
+        }
+      }
+    };
+    state = { subscribers, onDownload };
+    sessions.set(ses, state);
+    ses.on('will-download', onDownload);
+  }
+  return state;
+}
 
 /**
  * Attaches safe download handling to a session.
@@ -13,12 +36,12 @@ const { app, dialog } = require('electron');
  * filename (no directory components) and joined against the fixed
  * downloads directory only.
  */
-function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebContents = () => true } = {}) {
+function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebContents = () => false } = {}) {
   let disposed = false;
   const active = new Map();
   const notify = record => { if (!disposed && onUpdate) onUpdate(record); };
-  const onDownload = (event, item, webContents) => {
-    if (disposed || !ownsWebContents(webContents)) return;
+  const handleDownload = (item) => {
+    if (disposed) return;
     let downloadsDir = (getDownloadsDir && getDownloadsDir()) || app.getPath('downloads');
     if (!downloadsDir || !fs.existsSync(downloadsDir) || !fs.statSync(downloadsDir).isDirectory()) {
       downloadsDir = app.getPath('downloads'); // configured dir missing/invalid -> safe fallback
@@ -37,7 +60,6 @@ function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebConte
       receivedBytes: 0,
       state: 'progressing',
     };
-    notify(record);
 
     const onUpdated = (_e, state) => {
       record.receivedBytes = item.getReceivedBytes();
@@ -54,12 +76,19 @@ function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebConte
     active.set(item, { onUpdated, onDone });
     item.on('updated', onUpdated);
     item.once('done', onDone);
+    notify(record);
   };
-  ses.on('will-download', onDownload);
+  const state = sessionDownloads(ses);
+  const subscriber = { ownsWebContents, handleDownload };
+  state.subscribers.add(subscriber);
   return ({ cancel = false } = {}) => {
     if (disposed) return;
     disposed = true;
-    ses.removeListener('will-download', onDownload);
+    state.subscribers.delete(subscriber);
+    if (state.subscribers.size === 0) {
+      ses.removeListener('will-download', state.onDownload);
+      sessions.delete(ses);
+    }
     for (const [item, { onUpdated, onDone }] of active) {
       item.removeListener('updated', onUpdated);
       item.removeListener('done', onDone);

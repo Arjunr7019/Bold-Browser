@@ -196,14 +196,15 @@ function createWindow({ incognito = false, show = true } = {}) {
 
   const detachDownloads = attachDownloadsToSession(profile.ses, {
     ownsWebContents: contents => {
-      if (!contents || contents.isDestroyed()) return false;
+      if (win.isDestroyed() || !contents || contents.isDestroyed()) return false;
       if ([...tabManager.tabs.values()].some(tab => tab.view.webContents === contents)) return true;
       return BrowserWindow.fromWebContents(contents)?.getParentWindow() === win;
     },
     getDownloadsDir: () => profile.settings.get('downloadLocation') || app.getPath('downloads'),
     onUpdate: (record) => {
       if (win.isDestroyed()) return;
-      const list = downloadsByWindow.get(win.id) || [];
+      const list = downloadsByWindow.get(win.id);
+      if (!list) return; // A late update must not recreate a closed window's records.
       const idx = list.findIndex((r) => r.id === record.id);
       if (idx >= 0) list[idx] = record;
       else list.push(record);

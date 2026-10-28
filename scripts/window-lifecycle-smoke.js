@@ -3,8 +3,9 @@
 // Real production windows, hidden and isolated from the user's browser profile.
 const { app, BrowserWindow, webContents } = require('electron');
 const assert = require('node:assert/strict');
-const { once } = require('node:events');
+const { once, EventEmitter } = require('node:events');
 const path = require('node:path');
+const fs = require('node:fs');
 const { createWindow, registerIpcHandlers, windowEntryFor } = require('../src/main/main');
 const { getNormalProfile } = require('../src/main/profile');
 
@@ -36,17 +37,35 @@ async function ready(win) {
   return entry;
 }
 
+// Controlled DownloadItems exercise production routing on real sessions,
+// including downloads still progressing when their owning window closes.
+function download() {
+  const item = new EventEmitter();
+  item.getFilename = () => 'window-download.txt';
+  item.getTotalBytes = () => 100;
+  item.getReceivedBytes = () => 20;
+  item.paths = [];
+  item.setSavePath = value => item.paths.push(value);
+  item.cancelled = false;
+  item.cancel = () => { item.cancelled = true; item.emit('done', {}, 'cancelled'); };
+  return item;
+}
+
 app.whenReady().then(async () => {
   registerIpcHandlers();
   const normal = getNormalProfile(root);
   configure(normal.ses);
   normal.settings.set('homepage', 'https://keeper.test/');
   normal.settings.set('theme', 'dark');
+  const downloadDir = path.join(root, 'downloads');
+  fs.mkdirSync(downloadDir, { recursive: true });
+  normal.settings.set('downloadLocation', downloadDir);
   const keeper = createWindow({ show: false });
   const keeperEntry = await ready(keeper);
   const keeperContents = keeperEntry.tabManager.activeTab().view.webContents;
   await keeperContents.executeJavaScript('localStorage.setItem("keeper", "keep"); document.cookie="keeper=keep; path=/";');
   const baselineDownloadListeners = normal.ses.listenerCount('will-download');
+  assert.equal(baselineDownloadListeners, 1);
   const baselineIds = new Set(webContents.getAllWebContents().map(contents => contents.id));
 
   for (const incognito of [false, true]) {
@@ -55,12 +74,26 @@ app.whenReady().then(async () => {
       const entry = windowEntryFor({ sender: win.webContents });
       if (incognito) configure(entry.profile.ses);
       await ready(win);
+      entry.profile.settings.set('downloadLocation', downloadDir);
+      assert.equal(normal.ses.listenerCount('will-download'), baselineDownloadListeners,
+        'A second normal window must not add another session listener');
+      assert.equal(entry.profile.ses.listenerCount('will-download'), 1);
       const manager = entry.tabManager;
       const origin = `https://${incognito ? 'private' : 'normal'}-${action}.test`;
       const background = manager.createTab(origin + '/background', { activate: false });
       await once(background.view.webContents, 'did-finish-load');
       const active = manager.createTab(origin + '/active');
       await once(active.view.webContents, 'did-finish-load');
+      const keeperDownloads = await keeper.webContents.executeJavaScript('window.boldBrowser.getDownloads()');
+      const item = download();
+      entry.profile.ses.emit('will-download', {}, item, background.view.webContents);
+      assert.equal(item.paths.length, 1, 'Each download must get exactly one save path');
+      const ownDownloads = await win.webContents.executeJavaScript('window.boldBrowser.getDownloads()');
+      assert.equal(ownDownloads.length, 1);
+      assert.equal(ownDownloads[0].path, item.paths[0]);
+      assert.deepEqual(await keeper.webContents.executeJavaScript('window.boldBrowser.getDownloads()'), keeperDownloads);
+      item.emit('updated', {}, 'interrupted');
+      assert.equal((await win.webContents.executeJavaScript('window.boldBrowser.getDownloads()'))[0].state, 'interrupted');
       await active.view.webContents.executeJavaScript('localStorage.setItem("marker", "private-data"); document.cookie="marker=1; path=/";');
       if (incognito) {
         entry.profile.settings.set('theme', 'dark');
@@ -94,6 +127,21 @@ app.whenReady().then(async () => {
       manager.dispose(); // Teardown must tolerate repeated calls.
       assert.equal(manager.createTab(origin + '/resurrect'), null);
       assert.equal(normal.ses.listenerCount('will-download'), baselineDownloadListeners);
+      assert.equal(item.cancelled, incognito, 'Only private-window downloads are cancelled on close');
+      assert.equal(item.listenerCount('updated'), 0);
+      assert.equal(item.listenerCount('done'), 0);
+      if (incognito) assert.equal(entry.profile.ses.listenerCount('will-download'), 0);
+      item.emit('updated', {}, 'progressing');
+      item.emit('done', {}, 'completed');
+      assert.deepEqual(await keeper.webContents.executeJavaScript('window.boldBrowser.getDownloads()'), keeperDownloads,
+        'Updates from a closed window must not reach another window');
+      const survivor = download();
+      normal.ses.emit('will-download', {}, survivor, keeperContents);
+      assert.equal(survivor.paths.length, 1);
+      const survivorRecords = await keeper.webContents.executeJavaScript('window.boldBrowser.getDownloads()');
+      assert.equal(survivorRecords.length, keeperDownloads.length + 1);
+      assert.notEqual(survivorRecords.at(-1).id, ownDownloads[0].id);
+      survivor.emit('done', {}, 'completed');
       const lateResponse = await keeper.webContents.executeJavaScript(
         `window.boldBrowser.respondPermission(${JSON.stringify(pendingId)}, "granted", true)`);
       assert.equal(lateResponse, false);
@@ -112,12 +160,13 @@ app.whenReady().then(async () => {
       assert.equal(normal.settings.get('theme'), 'dark');
       assert.equal(await keeperContents.executeJavaScript('localStorage.getItem("keeper")'), 'keep');
       assert.equal((await normal.ses.cookies.get({ url: 'https://keeper.test/' }))[0].value, 'keep');
-      console.log(`PASS ${incognito ? 'private' : 'normal'} ${action}: active/background/loading tabs destroyed, prompts cancelled, listeners released`);
+      console.log(`PASS ${incognito ? 'private' : 'normal'} ${action}: shared download listener, owner routing, closed-window cleanup, tabs destroyed and prompts cancelled`);
     }
   }
   const remainingIds = webContents.getAllWebContents().map(contents => contents.id);
   assert.deepEqual(remainingIds.sort(), [...baselineIds].sort(), 'No candidate window/tab contents may remain');
   keeper.destroy();
+  assert.equal(normal.ses.listenerCount('will-download'), 0);
   clearTimeout(deadline);
   console.log('PASS private cookies/storage cleared; surviving normal window and profile unaffected');
   app.exit(0);

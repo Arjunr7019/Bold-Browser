@@ -170,6 +170,12 @@ either"):
    clear-browsing-data) also independently check `isTrustedSender()` in
    `main.js` before doing anything, as defense in depth.
 
+Download handling uses one `will-download` listener per session. Windows
+subscribe with a requesting-contents ownership check, so only one window
+chooses the save path and receives each download's updates. Closing a window
+removes its subscription and item callbacks; private downloads are cancelled.
+The last window to unsubscribe removes the session listener.
+
 ## Permissions (Phase 14)
 
 `permissions.js` wires `session.setPermissionRequestHandler` /
