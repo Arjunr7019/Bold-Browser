@@ -1,6 +1,6 @@
 {
   "name": "bold-browser",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "A Chromium-based desktop browser with built-in ad blocking, built on Electron.",
   "main": "src/main/bootstrap.js",
   "author": "Bold Browser project",
@@ -28,7 +28,8 @@
     "test:panels:electron": "node scripts/run-electron.js scripts/panels-smoke.js",
     "test:internal:electron": "node scripts/run-electron.js scripts/internal-navigation-smoke.js",
     "test:shortcuts:electron": "node scripts/run-electron.js scripts/shortcuts-smoke.js",
-    "test:creation:electron": "node scripts/run-electron.js scripts/creation-ipc-smoke.js"
+    "test:creation:electron": "node scripts/run-electron.js scripts/creation-ipc-smoke.js",
+    "test:browsing-data:electron": "node scripts/run-electron.js scripts/browsing-data-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",

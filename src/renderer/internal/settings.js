@@ -60,16 +60,24 @@ document.getElementById('btnUpdateLists').addEventListener('click', async () => 
   statusEl.textContent = result.ok ? 'Filter lists updated.' : `Update failed: ${result.error || 'unknown error'}`;
 });
 
-document.getElementById('btnClearData').addEventListener('click', async () => {
+document.getElementById('btnClearData').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
   const statusEl = document.getElementById('clearDataStatus');
+  button.disabled = true;
   statusEl.textContent = 'Clearing...';
   const options = {
     history: document.getElementById('clearHistoryChk').checked,
     cache: document.getElementById('clearCacheChk').checked,
     cookies: document.getElementById('clearCookiesChk').checked,
   };
-  await window.boldInternal.clearBrowsingData(options);
-  statusEl.textContent = 'Done.';
+  try {
+    const result = await window.boldInternal.clearBrowsingData(options);
+    statusEl.textContent = result?.ok ? 'Done.' : (result?.error || 'Could not clear browsing data. Please try again.');
+  } catch {
+    statusEl.textContent = 'Could not clear browsing data. Some selected data may have been cleared. Please try again.';
+  } finally {
+    button.disabled = false;
+  }
 });
 
 async function loadPermissions() {

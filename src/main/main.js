@@ -493,9 +493,25 @@ function registerIpcHandlers() {
     const entry = windowEntryFor(e);
     if (!entry) return { ok: false };
     const { history = true, cache = true, cookies = false } = options;
-    if (history) entry.profile.history.clear();
-    if (cache) await entry.profile.ses.clearCache();
-    if (cookies) await entry.profile.ses.clearStorageData({ storages: ['cookies'] });
+    const failed = [];
+    for (const [selected, label, clear] of [
+      [history, 'browsing history', () => entry.profile.history.clear()],
+      // Omit the storage filter to include localStorage, IndexedDB, file systems,
+      // service workers and Cache Storage as well as cookies. Stop workers before
+      // clearing the HTTP cache so they cannot repopulate it during that step.
+      [cookies, 'cookies and site data', () => entry.profile.ses.clearStorageData()],
+      [cache, 'cached files', () => entry.profile.ses.clearCache()],
+    ]) {
+      if (!selected) continue;
+      try {
+        await clear();
+      } catch {
+        failed.push(label);
+      }
+    }
+    if (failed.length) {
+      return { ok: false, error: `Could not clear ${failed.join(', ')}. Some selected data may have been cleared.` };
+    }
     return { ok: true };
   });
 
