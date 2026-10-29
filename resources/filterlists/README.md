@@ -14,5 +14,11 @@ The browser uses a valid cached copy of each list when available, otherwise its
 bundled snapshot. It checks for updates at startup and every 24 hours. Failed
 updates retain working copies. Downloads use the official EasyList endpoints.
 
+Updates and startup caches must contain parsed, unique network blocking rules.
+Comments, cosmetic rules, exceptions and disabled rules do not count toward
+coverage. EasyList and EasyPrivacy require at least 10,000 blockers and half the
+bundled snapshot's count; updates must also retain at least half the count of the
+valid cached version. Rejected updates leave the existing cache untouched.
+
 The handwritten `starter.txt` remains only as a legacy test/reference list.
 `cosmetic-starter.txt` supplies the existing basic cosmetic fallback.
