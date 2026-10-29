@@ -80,3 +80,16 @@
 ||api.onesignal.com^$important
 ||dai.google.com^$important
 ||ssl.p.jwpcdn.com^$important
+
+||youtubei.googleapis.com^$important
+||greatis.com^$important
+||app-measurement.com^$important
+||impact.com^$important
+||api.impact.com^$important
+
+! Path-scoped endpoint: keep unrelated VK pages available.
+||vk.com/rtrg^$important,all
+
+! User-reported script probes on adblock.turtlecute.org.
+/pagead.js$script,domain=adblock.turtlecute.org,important
+/widget/ads.$script,domain=adblock.turtlecute.org,important

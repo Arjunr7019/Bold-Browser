@@ -10,6 +10,7 @@ const { CompatibleEngine } = require('../src/main/adblock/compatibleEngine');
 const { attachAdBlockToSession } = require('../src/main/adblock/sessionBridge');
 const brave = require('../src/main/adblock/braveEngine');
 const hosts = require('./fixtures/reportedAdHosts');
+const paths = require('./fixtures/reportedAdPaths');
 const resourcesDir = path.join(__dirname, '../resources');
 
 function manager(t) {
@@ -38,14 +39,27 @@ function sessionFilters(text, native) {
 }
 
 for (const native of [false, true]) {
-  test(`reported hosts block through the session bridge with ${native ? 'Rust' : 'Ghostery'}`, {
+  test(`Turtlecute script probes block only for that site's scripts with ${native ? 'Rust' : 'Ghostery'}`, {
+    skip: native && !brave.isAvailable(),
+  }, t => {
+    const { check } = sessionFilters(manager(t).loadAvailableText(), native);
+    for (const url of ['https://adblock.turtlecute.org/pagead.js', 'https://adblock.turtlecute.org/widget/ads.js',
+      'https://cdn.example/pagead.js?probe=1', 'https://cdn.example/widget/ads.js']) {
+      assert.equal(check(url, 'script', 'https://adblock.turtlecute.org/'), true, url);
+      assert.equal(check(url, 'script', 'https://unrelated.example/'), false, `Source domain: ${url}`);
+      assert.equal(check(url, 'image', 'https://adblock.turtlecute.org/'), false, `Resource type: ${url}`);
+    }
+    assert.equal(check('https://adblock.turtlecute.org/app.js', 'script', 'https://adblock.turtlecute.org/'), false);
+  });
+
+  test(`reported hosts and paths block through the session bridge with ${native ? 'Rust' : 'Ghostery'}`, {
     skip: native && !brave.isAvailable(),
   }, t => {
     const { engine, check } = sessionFilters(manager(t).loadAvailableText(), native);
     const supplemental = fs.readFileSync(path.join(resourcesDir, 'filterlists/bold-supplemental.txt'), 'utf8');
     // Isolate scope checks from the upstream lists' own generic URL patterns.
     // Ordinary upstream allow rules must not undo these explicit host blocks.
-    const { check: checkSupplemental } = sessionFilters(supplemental + '\n' + hosts.map(host => `@@||${host}^`).join('\n'), native);
+    const { check: checkSupplemental } = sessionFilters(supplemental + '\n' + [...hosts, ...paths].map(target => `@@||${target}^`).join('\n'), native);
 
     for (const host of hosts) {
       for (const resourceType of ['mainFrame', 'subFrame', 'script', 'image', 'xhr', 'ping', 'other']) {
@@ -60,6 +74,23 @@ for (const native of [false, true]) {
       assert.equal(checkSupplemental(`https://${host}.unrelated.example/`), false, `Hostname boundary ${host}`);
       assert.equal(checkSupplemental(`https://unrelated.example/?url=https://${host}/`), false, `Query string ${host}`);
     }
+    for (const endpoint of paths) {
+      const { hostname, pathname } = new URL(`https://${endpoint}`);
+      for (const url of [`https://${endpoint}`, `https://${endpoint}?id=1`, `https://${endpoint}/pixel`,
+        `http://${endpoint}`, `https://sub.${endpoint}`]) {
+        for (const resourceType of ['mainFrame', 'script', 'image', 'xhr', 'ping']) {
+          for (const source of ['https://news.example/', `https://${hostname}/`]) {
+            assert.equal(check(url, resourceType, source), true, `Path endpoint: ${url} from ${source}`);
+          }
+        }
+        assert.equal(checkSupplemental(url), true, `Override upstream path exception: ${url}`);
+      }
+      for (const url of [`https://${hostname}/`, `https://${hostname}/feed`, `https://${endpoint}-other`,
+        `https://${hostname}/other${pathname}`, `https://${hostname}.unrelated.example${pathname}`]) {
+        assert.equal(checkSupplemental(url), false, `Path boundary: ${url}`);
+        assert.equal(check(url), false, `Unrelated VK page must remain available: ${url}`);
+      }
+    }
     for (const url of ['https://www.youtube.com/', 'https://www.tiktok.com/', 'https://www.apple.com/',
       'https://books.apple.com/', 'https://cloud.huawei.com/', 'https://www.yahoo.com/',
       'https://cdn.jsdelivr.net/npm/jquery/dist/jquery.min.js']) {
@@ -67,24 +98,24 @@ for (const native of [false, true]) {
     }
     const blocked = engine.stats.totalBlocked;
     engine.setSiteEnabled('news.example', false);
-    for (const host of hosts) assert.equal(check(`https://${host}/`), false);
+    for (const target of [...hosts, ...paths]) assert.equal(check(`https://${target}`), false);
     engine.setSiteEnabled('news.example', true);
     engine.setEnabled(false);
-    for (const host of hosts) assert.equal(check(`https://${host}/`), false);
+    for (const target of [...hosts, ...paths]) assert.equal(check(`https://${target}`), false);
     assert.equal(engine.stats.totalBlocked, blocked, 'Disabled protection must not count blocks');
   });
 }
 
-test('reported host coverage survives successful and rejected subscription updates', async t => {
+test('reported host and path coverage survives successful and rejected subscription updates', async t => {
   const flm = manager(t);
   flm._download = async url => fs.readFileSync(path.join(resourcesDir, 'filterlists', url.split('/').pop() + '.txt'), 'utf8');
   assert.ok((await flm.updateAll()).every(result => result.ok));
   const text = flm.loadAvailableText();
   const engine = new CompatibleEngine();
   engine.loadFilterListText(text);
-  for (const host of hosts) {
-    assert.equal(engine.match({ url: `https://${host}/`, topLevelOrigin: 'https://news.example/', resourceType: 'script' }).action,
-      'block', host);
+  for (const target of [...hosts, ...paths]) {
+    assert.equal(engine.match({ url: `https://${target}`, topLevelOrigin: 'https://news.example/', resourceType: 'script' }).action,
+      'block', target);
   }
   flm._download = async () => '<html>download failed</html>';
   assert.ok((await flm.updateAll()).every(result => !result.ok));

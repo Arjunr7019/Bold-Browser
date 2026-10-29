@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   CosmeticFilterEngine,
   parseCosmeticLine,
@@ -100,4 +102,15 @@ test('CosmeticFilterEngine: malformed/unsafe selector is dropped, not injected',
 test('parseCosmeticList: separates generic and domain rules across lines', () => {
   const rules = parseCosmeticList('! comment\n##.generic\nexample.com##.specific\nexample.com#@#.excepted');
   assert.equal(rules.length, 3);
+});
+
+test('bundled cosmetics cover Turtlecute static/dynamic selectors only on that site', () => {
+  const engine = new CosmeticFilterEngine();
+  engine.loadListText(fs.readFileSync(path.join(__dirname, '../resources/filterlists/cosmetic-starter.txt'), 'utf8'));
+  for (const selector of ['.adbox.banner_ads.adsbox', '.textads']) {
+    assert.ok(engine.selectorsForHost('adblock.turtlecute.org').includes(selector));
+    assert.ok(engine.selectorsForHost('sub.adblock.turtlecute.org').includes(selector));
+    assert.ok(!engine.selectorsForHost('unrelated.example').includes(selector));
+    assert.ok(!engine.selectorsForHost('adblock.turtlecute.org.unrelated.example').includes(selector));
+  }
 });

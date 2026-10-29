@@ -24,6 +24,12 @@ lists at startup and after updates. They cover all request types and first-party
 requests as well as third-party requests. Global and per-site protection
 switches continue to apply.
 
+The reported `adblock.turtlecute.org` checks have site-scoped script rules in
+the supplemental list and static/dynamic cosmetic selectors in
+`cosmetic-starter.txt`. Run `npm run test:filter-coverage:electron` to verify
+them through production tabs, CSS injection and request filtering with local
+responses, both network engines, and normal/private profiles.
+
 The browser refreshes missing/stale lists in the background on startup, then
 checks every 24 hours. Settings can also request a refresh. Downloads follow
 bounded HTTPS redirects, enforce a 30-second deadline and 15 MiB size limit, and

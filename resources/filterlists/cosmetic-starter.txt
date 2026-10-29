@@ -8,3 +8,7 @@
 ##.advertisement
 ##div[class^="ad-container"]
 ##ins.adsbygoogle
+
+! User-reported static and dynamic cosmetic probes.
+adblock.turtlecute.org##.adbox.banner_ads.adsbox
+adblock.turtlecute.org##.textads

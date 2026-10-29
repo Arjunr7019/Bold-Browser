@@ -75,4 +75,9 @@ module.exports = [
   'api.onesignal.com',
   'dai.google.com',
   'ssl.p.jwpcdn.com',
+  'youtubei.googleapis.com',
+  'greatis.com',
+  'app-measurement.com',
+  'impact.com',
+  'api.impact.com',
 ];

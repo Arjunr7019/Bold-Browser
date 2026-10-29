@@ -11,6 +11,9 @@ const { FilterListManager } = require('../src/main/adblock/filterListManager');
 const { attachAdBlockToSession } = require('../src/main/adblock/sessionBridge');
 const native = require('../src/main/adblock/braveEngine');
 const reportedHosts = require('../test/fixtures/reportedAdHosts');
+const reportedPaths = require('../test/fixtures/reportedAdPaths');
+const reportedTargets = [...reportedHosts.map(host => host + '/probe.js'),
+  ...reportedPaths.flatMap(endpoint => [endpoint, endpoint + '?probe=1', endpoint + '/probe.js'])];
 
 const root = path.join(__dirname, '../build/adblock-smoke', String(Date.now()));
 app.setPath('userData', root);
@@ -81,27 +84,33 @@ app.whenReady().then(async () => {
       attachAdBlockToSession(ses, engine, { get: () => nativeEngine });
       const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true } });
       await win.loadURL(url);
-      const probe = host => win.webContents.executeJavaScript(`new Promise(resolve => {
+      const probe = target => win.webContents.executeJavaScript(`new Promise(resolve => {
         const script = document.createElement('script');
-        script.src = 'https://' + ${JSON.stringify(host)} + '/probe.js';
+        script.src = 'https://' + ${JSON.stringify(target)};
         script.onload = () => { script.remove(); resolve('loaded'); };
         script.onerror = () => { script.remove(); resolve('blocked'); };
         document.head.appendChild(script);
       })`);
-      assert.equal(await probe('allowed.example'), 'loaded', 'The HTTPS fixture must actually load when allowed');
+      assert.equal(await probe('allowed.example/probe.js'), 'loaded', 'The HTTPS fixture must actually load when allowed');
+      for (const endpoint of reportedPaths) {
+        const { hostname } = new URL('https://' + endpoint);
+        for (const target of [hostname + '/', hostname + '/feed', endpoint + '-other']) {
+          assert.equal(await probe(target), 'loaded', `Unrelated path: ${target}`);
+        }
+      }
       hits.length = 0;
-      for (const host of reportedHosts) assert.equal(await probe(host), 'blocked', host);
+      for (const target of reportedTargets) assert.equal(await probe(target), 'blocked', target);
       assert.deepEqual(hits, [], 'Blocked hosts must never reach their protocol handlers');
-      assert.equal(engine.stats.totalBlocked, reportedHosts.length);
+      assert.equal(engine.stats.totalBlocked, reportedTargets.length);
       engine.setSiteEnabled('127.0.0.1', false);
-      for (const host of reportedHosts) assert.equal(await probe(host), 'loaded', `Disabled site: ${host}`);
+      for (const target of reportedTargets) assert.equal(await probe(target), 'loaded', `Disabled site: ${target}`);
       engine.setSiteEnabled('127.0.0.1', true);
       engine.setEnabled(false);
-      for (const host of reportedHosts) assert.equal(await probe(host), 'loaded', `Disabled globally: ${host}`);
-      assert.equal(engine.stats.totalBlocked, reportedHosts.length);
+      for (const target of reportedTargets) assert.equal(await probe(target), 'loaded', `Disabled globally: ${target}`);
+      assert.equal(engine.stats.totalBlocked, reportedTargets.length);
       win.destroy();
       ses.protocol.unhandle('https');
-      console.log(`PASS ${partition}: all ${reportedHosts.length} reported hosts cancelled before dispatch; site/global switches honored`);
+      console.log(`PASS ${partition}: ${reportedHosts.length} hosts and ${reportedPaths.length} path endpoints cancelled before dispatch; unrelated paths and site/global switches honored`);
     }
   }
   console.log(`PASS engine=${rust ? 'adblock-rust' : 'ghostery'}; bundled lists loaded without network`);

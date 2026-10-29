@@ -29,3 +29,10 @@ lists, so subscription updates cannot remove these rules. Host anchors limit
 each rule to the named host and its subdomains. The `important` option preserves
 these explicit blocks against upstream filter exceptions; browser protection
 switches still apply.
+Path-scoped entries such as `vk.com/rtrg` block that endpoint, its query variants
+and child paths while leaving unrelated routes on the same site available.
+
+The user-reported Turtlecute script probes are covered by script rules scoped
+to `adblock.turtlecute.org` in `bold-supplemental.txt`. Its two cosmetic probes
+use domain-specific selectors in `cosmetic-starter.txt`, which the browser
+injects with either network engine, including for elements added after load.
