@@ -22,3 +22,10 @@ valid cached version. Rejected updates leave the existing cache untouched.
 
 The handwritten `starter.txt` remains only as a legacy test/reference list.
 `cosmetic-starter.txt` supplies the existing basic cosmetic fallback.
+
+`bold-supplemental.txt` contains locally maintained host rules for reported
+coverage gaps. Both engines always load it alongside the selected upstream
+lists, so subscription updates cannot remove these rules. Host anchors limit
+each rule to the named host and its subdomains. The `important` option preserves
+these explicit blocks against upstream filter exceptions; browser protection
+switches still apply.

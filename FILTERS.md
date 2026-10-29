@@ -17,6 +17,13 @@ Full EasyList and EasyPrivacy snapshots from the archive ship in
 before a download completes. Each list independently uses a valid cached copy
 or its bundled snapshot. See that directory's README for versions and licenses.
 
+`bold-supplemental.txt` adds locally maintained blocks for reported hosts,
+including specific Google, TikTok, Yandex, Yahoo, Xiaomi, Huawei and Apple
+endpoints. Both engines load these host-scoped rules alongside the upstream
+lists at startup and after updates. They cover all request types and first-party
+requests as well as third-party requests. Global and per-site protection
+switches continue to apply.
+
 The browser refreshes missing/stale lists in the background on startup, then
 checks every 24 hours. Settings can also request a refresh. Downloads follow
 bounded HTTPS redirects, enforce a 30-second deadline and 15 MiB size limit, and
@@ -82,6 +89,8 @@ The Electron smoke test uses hidden windows, an isolated profile under
 `build/adblock-smoke`, and a local HTTP server. It checks actual Chromium
 cancellation, allowed requests, both switches, counters, normal sessions, and
 private sessions without depending on external DNS failures.
+Reported host probes use local HTTPS protocol responses to verify cancellation
+before dispatch with both Ghostery and the available Rust engine.
 The `--require-native` variant fails instead of accepting the Ghostery fallback.
 
 ## Scope
@@ -119,5 +128,5 @@ Native host-specific cosmetics are available when Rust loads; full dynamic
 cosmetic discovery and generic scriptlet/redirect resource bundles remain absent.
 
 A synthetic site's percentage includes list-specific telemetry hosts and
-cosmetic tests; it is not a guarantee of real-world coverage. No rules targeting
-the test site's score were added, and no blanket googlevideo.com block is used.
+cosmetic tests; it is not a guarantee of real-world coverage. The supplemental
+rules cover explicitly reported hosts. No blanket googlevideo.com block is used.

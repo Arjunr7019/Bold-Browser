@@ -10,6 +10,7 @@ const { CompatibleEngine } = require('../src/main/adblock/compatibleEngine');
 const { FilterListManager } = require('../src/main/adblock/filterListManager');
 const { attachAdBlockToSession } = require('../src/main/adblock/sessionBridge');
 const native = require('../src/main/adblock/braveEngine');
+const reportedHosts = require('../test/fixtures/reportedAdHosts');
 
 const root = path.join(__dirname, '../build/adblock-smoke', String(Date.now()));
 app.setPath('userData', root);
@@ -63,6 +64,45 @@ app.whenReady().then(async () => {
     assert.equal(engine.stats.totalBlocked, 2);
     win.destroy();
     console.log(`PASS ${partition}: Chromium cancellation, counters, site/global switches`);
+  }
+
+  // Serve HTTPS fixtures through Chromium's protocol handler. Allowed probes
+  // load locally, so DNS, TLS and remote server errors cannot fake a block.
+  for (const [mode, nativeEngine] of [['ghostery', null], ...(rust ? [['adblock-rust', rust]] : [])]) {
+    for (const partition of [`persist:hosts-${mode}`, `hosts-private-${mode}`]) {
+      const ses = session.fromPartition(partition);
+      const hits = [];
+      ses.protocol.handle('https', request => {
+        hits.push(new URL(request.url).hostname);
+        return new Response('window.hostProbeLoaded = true;', { headers: { 'content-type': 'text/javascript' } });
+      });
+      const engine = new CompatibleEngine();
+      engine.loadFilterListText(text);
+      attachAdBlockToSession(ses, engine, { get: () => nativeEngine });
+      const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true } });
+      await win.loadURL(url);
+      const probe = host => win.webContents.executeJavaScript(`new Promise(resolve => {
+        const script = document.createElement('script');
+        script.src = 'https://' + ${JSON.stringify(host)} + '/probe.js';
+        script.onload = () => { script.remove(); resolve('loaded'); };
+        script.onerror = () => { script.remove(); resolve('blocked'); };
+        document.head.appendChild(script);
+      })`);
+      assert.equal(await probe('allowed.example'), 'loaded', 'The HTTPS fixture must actually load when allowed');
+      hits.length = 0;
+      for (const host of reportedHosts) assert.equal(await probe(host), 'blocked', host);
+      assert.deepEqual(hits, [], 'Blocked hosts must never reach their protocol handlers');
+      assert.equal(engine.stats.totalBlocked, reportedHosts.length);
+      engine.setSiteEnabled('127.0.0.1', false);
+      for (const host of reportedHosts) assert.equal(await probe(host), 'loaded', `Disabled site: ${host}`);
+      engine.setSiteEnabled('127.0.0.1', true);
+      engine.setEnabled(false);
+      for (const host of reportedHosts) assert.equal(await probe(host), 'loaded', `Disabled globally: ${host}`);
+      assert.equal(engine.stats.totalBlocked, reportedHosts.length);
+      win.destroy();
+      ses.protocol.unhandle('https');
+      console.log(`PASS ${partition}: all ${reportedHosts.length} reported hosts cancelled before dispatch; site/global switches honored`);
+    }
   }
   console.log(`PASS engine=${rust ? 'adblock-rust' : 'ghostery'}; bundled lists loaded without network`);
   fs.writeFileSync(path.join(root, '../result.json'), JSON.stringify({ ok: true, engine: rust ? 'adblock-rust' : 'ghostery' }));

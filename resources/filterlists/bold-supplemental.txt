@@ -1,0 +1,21 @@
+! Bold Browser supplemental host rules
+! Locally maintained coverage for user-reported advertising and service endpoints.
+! Loaded alongside EasyList/EasyPrivacy, including after subscription updates.
+! Host anchors cover these hosts and their subdomains without blocking parents.
+! Important rules retain this explicit policy when upstream lists add exceptions.
+
+||afs.googlesyndication.com^$important
+||mediavisor.doubleclick.net^$important
+||m.doubleclick.net^$important
+||ads.youtube.com^$important
+||business-api.tiktok.com^$important
+||log.byteoversea.com^$important
+||appmetrica.yandex.ru^$important
+||metrika.yandex.ru^$important
+||udcm.yahoo.com^$important
+||log.fc.yahoo.com^$important
+||data.mistat.india.xiaomi.com^$important
+||data.mistat.rus.xiaomi.com^$important
+||grs.hicloud.com^$important
+||api-adservices.apple.com^$important
+||books-analytics-events.apple.com^$important

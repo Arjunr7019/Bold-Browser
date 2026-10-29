@@ -77,9 +77,15 @@ class FilterListManager {
 
   // Choose separately for each list so one cache cannot suppress another list.
   loadAvailableText() {
-    return this.lists.map((list) => this._readValid(this._cachePath(list.id), list) ||
+    const texts = this.lists.map((list) => this._readValid(this._cachePath(list.id), list) ||
       (this.resourcesDir ? this._readValid(path.join(this.resourcesDir, 'filterlists', list.id + '.txt'), list) : '')
-    ).filter(Boolean).join('\n');
+    );
+    // Local host coverage belongs to both engines and must survive downloaded
+    // subscription replacements. Keep it separate from the upstream snapshots.
+    if (this.resourcesDir) texts.push(this._readValid(
+      path.join(this.resourcesDir, 'filterlists', 'bold-supplemental.txt'), { id: 'bold-supplemental' }
+    ));
+    return texts.filter(Boolean).join('\n');
   }
 
   needsUpdate(list) {
