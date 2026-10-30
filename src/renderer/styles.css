@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg-page: #f2f2f4;
   --bg-tabstrip: #dfe1e6;
   --bg-tab: #eceef2;
@@ -14,6 +15,7 @@
 }
 
 html[data-theme="dark"] {
+  color-scheme: dark;
   --bg-page: #1e1f22;
   --bg-tabstrip: #26272b;
   --bg-tab: #2a2b30;

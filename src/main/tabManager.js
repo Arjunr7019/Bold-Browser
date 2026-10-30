@@ -3,6 +3,7 @@
 const path = require('path');
 const { WebContentsView } = require('electron');
 const braveEngine = require('./adblock/braveEngine');
+const { internalPageBackground } = require('./internalPages');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
 const TAB_PRELOAD = path.join(__dirname, '..', 'preload', 'tab-preload.js');
@@ -87,7 +88,7 @@ class TabManager {
 
   _createView(url) {
     const internal = isBoldUrl(url);
-    return new WebContentsView({
+    const view = new WebContentsView({
       webPreferences: {
         session: this.profile.ses,
         contextIsolation: true,
@@ -100,6 +101,11 @@ class TabManager {
         preload: internal ? INTERNAL_PRELOAD : TAB_PRELOAD,
       },
     });
+    const theme = this.profile.settings.get('theme', 'light');
+    // Every new view starts with a themed blank canvas, including website tabs
+    // whose first response may take seconds to arrive.
+    view.setBackgroundColor(internal ? internalPageBackground(theme) : theme === 'dark' ? '#1e1f22' : '#ffffff');
+    return view;
   }
 
   createTab(url = DEFAULT_NEW_TAB_URL, { pinned = false, activate = true } = {}) {
@@ -142,9 +148,22 @@ class TabManager {
     // window's shortcuts. Disposal removes this listener with the others.
     if (this.onBeforeInput) on('before-input-event', this.onBeforeInput);
 
+    on('did-start-navigation', (details) => {
+      if (details.isMainFrame && isBoldUrl(details.url)) {
+        // Refresh the blank canvas on reload and internal-to-internal navigation
+        // too, including after the user changes the saved theme.
+        tab.view.setBackgroundColor(internalPageBackground(this.profile.settings.get('theme', 'light')));
+      }
+    });
+
     on('did-start-loading', () => {
       tab.loading = true;
       this._emit();
+    });
+    on('did-finish-load', () => {
+      // Once website content is ready, restore the standard canvas. Sites with
+      // transparent backgrounds and default black text must remain readable.
+      if (!isBoldUrl(wc.getURL())) tab.view.setBackgroundColor('#ffffff');
     });
     on('did-stop-loading', () => {
       tab.loading = false;

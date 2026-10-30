@@ -46,11 +46,19 @@ syncPanelBounds();
 
 function applyTheme(theme) {
   const isDark = theme === 'dark';
-  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const selectedTheme = isDark ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', selectedTheme);
+  // Keep a toolbar reload's bootstrap choice in sync with live theme changes.
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('theme') !== selectedTheme) {
+    url.searchParams.set('theme', selectedTheme);
+    window.history.replaceState(null, '', url.href);
+  }
   const brandMark = document.getElementById('brandMark');
   if (brandMark) brandMark.src = isDark ? 'assets/logo-mark-dark.png' : 'assets/logo-mark.png';
 }
 
+applyTheme(document.documentElement.getAttribute('data-theme'));
 window.boldBrowser.getSettings().then((settings) => applyTheme(settings.theme));
 window.boldBrowser.onSettingsUpdate(({ key, value }) => {
   if (key === 'theme') applyTheme(value);

@@ -18,7 +18,7 @@ fs.writeFileSync(path.join(root, 'profiles/default/settings.json'), JSON.stringi
 // Fresh, valid filter fixtures keep startup's background update offline.
 fs.mkdirSync(path.join(root, 'filterlists'), { recursive: true });
 for (const list of ['easylist', 'easyprivacy']) {
-  fs.writeFileSync(path.join(root, 'filterlists', list + '.txt'), '! Startup fixture\n||ads.fixture.invalid^\n');
+  fs.copyFileSync(path.join(__dirname, '../resources/filterlists', list + '.txt'), path.join(root, 'filterlists', list + '.txt'));
 }
 app.on('session-created', ses => {
   ses.protocol.handle('https', () => new Response('<!doctype html><title>Startup fixture</title><body>Website</body>', {

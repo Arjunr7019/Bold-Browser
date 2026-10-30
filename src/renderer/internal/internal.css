@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg-page: #fafafa;
   --bg-nav: #eef0f4;
   --bg-nav-active: #ffffff;
@@ -12,6 +13,7 @@
 }
 
 html[data-theme="dark"] {
+  color-scheme: dark;
   --bg-page: #1e1f22;
   --bg-nav: #26272b;
   --bg-nav-active: #2f3035;

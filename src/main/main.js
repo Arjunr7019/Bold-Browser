@@ -20,6 +20,10 @@ const { registerYouTubeProtection } = require('./sitescripts/youtubeProtection')
 
 const RESOURCES_DIR = path.join(__dirname, '..', '..', 'resources');
 
+function chromeBackground(theme) {
+  return theme === 'dark' ? '#1e1f22' : '#f2f2f4';
+}
+
 // protocol.registerSchemesAsPrivileged MUST run before app is ready —
 // this has to happen at module load time, not inside whenReady().
 registerBoldScheme();
@@ -139,7 +143,9 @@ function promptUserForPermission(origin, permission, label, requestingWebContent
 
 function createWindow({ incognito = false, show = true } = {}) {
   const profile = incognito ? createIncognitoProfile() : getNormalProfile(app.getPath('userData'));
-  registerBoldProtocolHandlerForSession(profile.ses); // must happen before any tab loads bold://
+  const initialTheme = profile.settings.get('theme', 'light') === 'dark' ? 'dark' : 'light';
+  // Resolve the theme from this profile on every internal-document request.
+  registerBoldProtocolHandlerForSession(profile.ses, { getTheme: () => profile.settings.get('theme', 'light') });
   const adblock = setupAdBlockForProfile(profile);
   const cosmetic = setupCosmeticForProfile();
   const brave = { get: () => setupBraveEngineForProfile(profile) };
@@ -163,6 +169,7 @@ function createWindow({ incognito = false, show = true } = {}) {
 
   const win = new BrowserWindow({
     show,
+    backgroundColor: chromeBackground(initialTheme),
     width: 1280,
     height: 840,
     autoHideMenuBar: true,
@@ -176,7 +183,8 @@ function createWindow({ incognito = false, show = true } = {}) {
     },
   });
 
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // The head script applies this before styles or toolbar content can paint.
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { theme: initialTheme } });
 
   const onBeforeInput = (event, input) => handleShortcut(win, tabManager, event, input);
   const tabManager = new TabManager(win, profile, {
@@ -468,6 +476,7 @@ function registerIpcHandlers() {
     // bold://settings tab, which is a different webContents entirely).
     for (const other of windows.values()) {
       if (other.profile === entry.profile && !other.win.isDestroyed()) {
+        if (key === 'theme') other.win.setBackgroundColor(chromeBackground(value));
         other.win.webContents.send('settings:update', { key, value });
       }
     }

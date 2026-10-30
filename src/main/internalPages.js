@@ -23,6 +23,12 @@ const MIME_TYPES = {
   '.png': 'image/png',
 };
 
+// Match the page surfaces in renderer/internal/internal.css while the native
+// view is still blank, before the document's stylesheet can paint.
+function internalPageBackground(theme) {
+  return theme === 'dark' ? '#1e1f22' : '#fafafa';
+}
+
 /** Must be called before app.whenReady() — Electron requires privileged
  * scheme registration at module load time. */
 function registerBoldScheme() {
@@ -57,7 +63,7 @@ function registerBoldScheme() {
  * bold://, and it only ever serves known-good files). */
 const registeredSessions = new WeakSet();
 
-function registerBoldProtocolHandlerForSession(ses) {
+function registerBoldProtocolHandlerForSession(ses, { getTheme = () => 'light' } = {}) {
   if (registeredSessions.has(ses)) return; // avoid "second handler" errors
   registeredSessions.add(ses);
 
@@ -87,9 +93,17 @@ function registerBoldProtocolHandlerForSession(ses) {
 
     const ext = path.extname(resolved);
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const body = fs.readFileSync(resolved);
-    return new Response(body, { headers: { 'content-type': contentType } });
+    let body = fs.readFileSync(resolved);
+    const headers = { 'content-type': contentType };
+    if (ext === '.html') {
+      // Resolve the requesting session's current theme before parsing/painting,
+      // rather than waiting for each renderer's asynchronous settings request.
+      const theme = getTheme() === 'dark' ? 'dark' : 'light';
+      body = body.toString('utf8').replace('<html>', `<html data-theme="${theme}">`);
+      headers['cache-control'] = 'no-store';
+    }
+    return new Response(body, { headers });
   });
 }
 
-module.exports = { registerBoldScheme, registerBoldProtocolHandlerForSession, PAGES };
+module.exports = { registerBoldScheme, registerBoldProtocolHandlerForSession, internalPageBackground, PAGES };

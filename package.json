@@ -30,7 +30,9 @@
     "test:shortcuts:electron": "node scripts/run-electron.js scripts/shortcuts-smoke.js",
     "test:creation:electron": "node scripts/run-electron.js scripts/creation-ipc-smoke.js",
     "test:browsing-data:electron": "node scripts/run-electron.js scripts/browsing-data-smoke.js",
-    "test:filter-coverage:electron": "node scripts/run-electron.js scripts/filter-coverage-smoke.js"
+    "test:filter-coverage:electron": "node scripts/run-electron.js scripts/filter-coverage-smoke.js",
+    "test:theme:electron": "node scripts/run-electron.js scripts/theme-smoke.js",
+    "test:startup-theme:electron": "node scripts/run-electron.js scripts/startup-theme-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",
