@@ -26,6 +26,23 @@ function isBoldUrl(url) {
   }
 }
 
+function loadingBackground(url, theme) {
+  if (isBoldUrl(url)) return internalPageBackground(theme);
+  // Data/file documents (including the built-in load-error page) keep the
+  // standard readable canvas; their preload does not report website colors.
+  if (/^(data|file):/i.test(url)) return '#ffffff';
+  return theme === 'dark' ? '#1e1f22' : '#ffffff';
+}
+
+function backgroundKey(value) {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    url.hash = '';
+    return url.href;
+  } catch { return null; }
+}
+
 /**
  * TabManager = state (per spec's model/view separation: TabManager holds
  * state, BrowserView/WebContentsView is the Chromium view, the toolbar in
@@ -88,6 +105,7 @@ class TabManager {
 
   _createView(url) {
     const internal = isBoldUrl(url);
+    const javascript = internal || this.profile.settings.get('javascriptEnabled', true) !== false;
     const view = new WebContentsView({
       webPreferences: {
         session: this.profile.ses,
@@ -97,14 +115,15 @@ class TabManager {
         // Immutable for this contents' lifetime. Existing website tabs
         // keep their policy until closed/reopened. Internal browser UI
         // always needs scripts, including Settings to turn them back on.
-        javascript: internal || this.profile.settings.get('javascriptEnabled', true) !== false,
+        javascript,
+        additionalArguments: javascript ? [] : ['--bold-website-javascript-disabled'],
         preload: internal ? INTERNAL_PRELOAD : TAB_PRELOAD,
       },
     });
     const theme = this.profile.settings.get('theme', 'light');
     // Every new view starts with a themed blank canvas, including website tabs
     // whose first response may take seconds to arrive.
-    view.setBackgroundColor(internal ? internalPageBackground(theme) : theme === 'dark' ? '#1e1f22' : '#ffffff');
+    view.setBackgroundColor(loadingBackground(url, theme));
     return view;
   }
 
@@ -138,6 +157,14 @@ class TabManager {
 
   _wireEvents(tab) {
     const wc = tab.view.webContents;
+    // History can alternate between dark search results and light websites.
+    const pageBackgrounds = new Map();
+    let backgroundTarget = backgroundKey(tab.url);
+    const applyBackground = url => {
+      backgroundTarget = backgroundKey(url);
+      const color = pageBackgrounds.get(backgroundTarget) || loadingBackground(url, this.profile.settings.get('theme', 'light'));
+      tab.view.setBackgroundColor(color);
+    };
     tab._listeners = [];
     const on = (event, listener) => {
       tab._listeners.push([event, listener]);
@@ -148,26 +175,36 @@ class TabManager {
     // window's shortcuts. Disposal removes this listener with the others.
     if (this.onBeforeInput) on('before-input-event', this.onBeforeInput);
 
+    on('ipc-message', (event, channel, message) => {
+      if (channel !== 'page:background' || event.senderFrame !== wc.mainFrame ||
+        !message || typeof message.url !== 'string' || typeof message.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(message.color)) return;
+      const key = backgroundKey(message.url);
+      if (!key || key !== backgroundKey(event.senderFrame.url)) return;
+      pageBackgrounds.delete(key);
+      pageBackgrounds.set(key, message.color);
+      if (pageBackgrounds.size > 100) pageBackgrounds.delete(pageBackgrounds.keys().next().value);
+      // An outgoing pagehide report can update history without repainting the
+      // incoming destination's loading canvas.
+      if (key === backgroundTarget) tab.view.setBackgroundColor(message.color);
+    });
+
     on('did-start-navigation', (details) => {
-      if (details.isMainFrame && isBoldUrl(details.url)) {
-        // Refresh the blank canvas on reload and internal-to-internal navigation
-        // too, including after the user changes the saved theme.
-        tab.view.setBackgroundColor(internalPageBackground(this.profile.settings.get('theme', 'light')));
-      }
+      if (!details.isMainFrame || details.isSameDocument) return;
+      // Reused views start with the destination's remembered color, or the app
+      // theme until that document reports its own background.
+      applyBackground(details.url);
     });
 
     on('did-start-loading', () => {
       tab.loading = true;
       this._emit();
     });
-    on('did-finish-load', () => {
-      // Once website content is ready, restore the standard canvas. Sites with
-      // transparent backgrounds and default black text must remain readable.
-      if (!isBoldUrl(wc.getURL())) tab.view.setBackgroundColor('#ffffff');
-    });
     on('did-stop-loading', () => {
       tab.loading = false;
       tab.url = wc.getURL();
+      // Load completion must not whiten a dark page. Stopped loads restore
+      // the committed document's color, rather than the cancelled destination.
+      if (tab.url && tab.url !== 'about:blank') applyBackground(tab.url);
       if (this.profile.persistent && !isBoldUrl(tab.url)) {
         this.profile.history.add(tab.url, tab.title);
       }
@@ -182,6 +219,7 @@ class TabManager {
       this._emit();
     });
     on('did-navigate', (_e, url) => {
+      applyBackground(url); // Includes the final URL after server redirects.
       tab.url = url;
       this._emit();
     });
