@@ -106,6 +106,10 @@ app.whenReady().then(async () => {
     await assertPanel(entry, 'permissionPanel');
     await request(second);
     await until(() => win.webContents.executeJavaScript('permissionQueue.length === 1'), 'Second permission was not queued');
+    const firstRequestId = await win.webContents.executeJavaScript('currentPermissionRequest.id');
+    assert.equal(await keeper.webContents.executeJavaScript(
+      `window.boldBrowser.respondPermission(${JSON.stringify(firstRequestId)}, "granted", true)`), false,
+    'Another window cannot answer the pending prompt');
     assert.equal(await win.webContents.executeJavaScript('btnShields.disabled && shieldsPanel.classList.contains("hidden")'), true);
     await click(win, 'btnPermissionBlock');
     await until(() => first.view.webContents.executeJavaScript('window.permissionResult === "denied"'), 'Block did not reach requesting page');
@@ -125,6 +129,24 @@ app.whenReady().then(async () => {
     await assertRestored(entry);
     assert.equal(await win.webContents.executeJavaScript('currentPermissionRequest === null'), true);
 
+    const visible = await loadedTab(manager, 'https://visible-prompt.test/');
+    const queued = await loadedTab(manager, 'https://queued-prompt.test/', { activate: false });
+    await request(visible);
+    await assertPanel(entry, 'permissionPanel');
+    const visibleId = await win.webContents.executeJavaScript('currentPermissionRequest.id');
+    await request(queued);
+    await until(() => win.webContents.executeJavaScript('permissionQueue.length === 1'), 'Prompt was not queued');
+    const queuedId = await win.webContents.executeJavaScript('permissionQueue[0].id');
+    manager.closeTab(queued.id);
+    await until(() => win.webContents.executeJavaScript('permissionQueue.length === 0'), 'Closed tab left a stale queued prompt');
+    assert.equal(await win.webContents.executeJavaScript('currentPermissionRequest.id'), visibleId);
+    assert.equal(await win.webContents.executeJavaScript(
+      `window.boldBrowser.respondPermission(${JSON.stringify(queuedId)}, "granted", true)`), false);
+    assert.equal(entry.profile.permissions.get('https://queued-prompt.test', 'notifications'), null);
+    manager.closeTab(visible.id);
+    await until(() => win.webContents.executeJavaScript('currentPermissionRequest === null'), 'Closed tab left a stale visible prompt');
+    await assertRestored(entry);
+
     // Invalid reports cannot move or corrupt the native view.
     for (const bottom of [-1, NaN, Infinity, '300', null]) {
       await win.webContents.executeJavaScript(`window.boldBrowser.setPanelBottom(${String(bottom === '300' ? '"300"' : bottom)})`);
@@ -136,8 +158,18 @@ app.whenReady().then(async () => {
     manager.navigate(cancelled.id, 'bold://settings'); // Replacement native view also inherits it.
     await once(cancelled.view.webContents, 'did-finish-load');
     await assertPanel(entry, 'shieldsPanel');
-    await win.webContents.reload();
-    await once(win.webContents, 'did-finish-load');
+    const reloadPending = await loadedTab(manager, 'https://toolbar-reload.test/');
+    await request(reloadPending);
+    await assertPanel(entry, 'permissionPanel');
+    const reloadId = await win.webContents.executeJavaScript('currentPermissionRequest.id');
+    const reloaded = once(win.webContents, 'did-finish-load');
+    win.webContents.reload();
+    await reloaded;
+    await until(() => reloadPending.view.webContents.executeJavaScript('window.permissionResult === "denied"'),
+      'Toolbar reload left its native permission request unanswered');
+    assert.equal(await win.webContents.executeJavaScript('currentPermissionRequest === null && permissionQueue.length === 0'), true);
+    assert.equal(await win.webContents.executeJavaScript(
+      `window.boldBrowser.respondPermission(${JSON.stringify(reloadId)}, "granted", true)`), false);
     await assertRestored(entry);
     win.destroy();
     console.log(`PASS ${incognito ? 'private' : 'normal'}: Shields input, dynamic bounds, resize, tab replacement, Allow/Block, permission queue, cancellation and reload`);

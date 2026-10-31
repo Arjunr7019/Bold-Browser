@@ -44,6 +44,12 @@ function labelFor(permission) {
  */
 function attachPermissionsToSession(ses, permissionStore, promptUser) {
   ses.setPermissionRequestHandler(async (webContents, permission, callback, details) => {
+    // Electron supplies no unique requesting-frame ID here. Only retain prompts
+    // for a live main document; subframe URLs cannot identify a frame reliably.
+    if (!webContents || webContents.isDestroyed() || details?.isMainFrame !== true) {
+      callback(false);
+      return;
+    }
     const origin = safeOrigin(details.requestingUrl || webContents.getURL());
 
     // Fullscreen is not a privacy-sensitive permission in the same sense
