@@ -4,7 +4,94 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const os = require('node:os');
-const { attachDownloadsToSession } = require('../src/main/downloads');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { attachDownloadsToSession, sanitizeFilename } = require('../src/main/downloads');
+
+test('filename sanitization handles dot names, trailing dots/spaces, and both path separators', () => {
+  const cases = [
+    [undefined, 'download'], ['', 'download'], ['.', 'download'], ['..', 'download'],
+    ['...   ', 'download'], ['   ', 'download'], ['name.', 'name'], ['name. . ', 'name'],
+    ['../../report.txt', 'report.txt'], ['..\\..\\report.txt', 'report.txt'],
+    ['C:\\review\\Downloads\\..', 'download'], ['folder/..', 'download'],
+    ['report<>:"|?*\x00.txt', 'report________.txt'],
+    ['archive.tar.gz', 'archive.tar.gz'], ['report (1).txt', 'report (1).txt'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(sanitizeFilename(input), expected, JSON.stringify(input));
+  }
+});
+
+test('Windows device names are renamed, including extensions, case variants, and trailing dots', () => {
+  const devices = ['CON', 'PRN', 'AUX', 'NUL',
+    ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`),
+    ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)];
+  for (const device of devices) {
+    for (const name of [device, `${device.toLowerCase()}.txt`, `${device}.tar.gz`, `${device} .txt`]) {
+      assert.equal(sanitizeFilename(name), `_${name}`);
+      assert.equal(sanitizeFilename(`${name}. `), `_${name}`);
+    }
+  }
+  for (const name of ['CONsole.txt', 'NUL-file.txt', 'COM10.txt', 'LPT0']) {
+    assert.equal(sanitizeFilename(name), name);
+  }
+});
+
+// Exercise both platforms regardless of the OS running the test. The mocked
+// filesystem records every collision probe, including the original '..' repro.
+const downloadsSource = fs.readFileSync(require.resolve('../src/main/downloads'), 'utf8');
+for (const [platform, paths, root] of [
+  ['Windows', path.win32, 'C:\\review\\Downloads'],
+  ['POSIX', path.posix, '/review/Downloads'],
+]) {
+  test(`${platform}: unsafe filenames and duplicate candidates stay directly inside the download root`, () => {
+    for (const filename of ['.', '..', '.. ', 'CON', 'NUL.txt', 'LPT1', 'name.',
+      '../Downloads-escaped/payload.txt', '..\\Downloads-escaped\\payload.txt', 'report.txt']) {
+      for (const collisions of [0, 2]) {
+        const probes = [];
+        const sandbox = { module: { exports: {} }, require: name => {
+          if (name === 'path') return paths;
+          if (name === 'electron') return { app: { getPath: () => root } };
+          if (name === 'fs') return {
+            existsSync(target) {
+              if (target === root) return true;
+              assert.equal(paths.dirname(target), root, `escaped filesystem probe: ${target}`);
+              probes.push(target);
+              return probes.length <= collisions;
+            },
+            statSync: () => ({ isDirectory: () => true }),
+          };
+          throw new Error(`Unexpected module: ${name}`);
+        } };
+        vm.runInNewContext(downloadsSource, sandbox);
+        const ses = new EventEmitter();
+        const updates = [];
+        const detach = sandbox.module.exports.attachDownloadsToSession(ses, {
+          ownsWebContents: () => true, getDownloadsDir: () => root,
+          onUpdate: record => updates.push(record),
+        });
+        try {
+          const item = download();
+          item.getFilename = () => filename;
+          ses.emit('will-download', {}, item, {});
+          assert.equal(item.cancelled, false);
+          assert.equal(item.paths.length, 1);
+          const safeName = sanitizeFilename(filename);
+          const ext = paths.extname(safeName);
+          const expected = collisions
+            ? `${paths.basename(safeName, ext)} (${collisions})${ext}` : safeName;
+          assert.equal(item.paths[0], paths.resolve(root, expected));
+          assert.equal(paths.dirname(item.paths[0]), root);
+          assert.equal(probes.length, collisions + 1);
+          assert.equal(updates[0].path, item.paths[0]);
+        } finally {
+          detach();
+        }
+      }
+    }
+  });
+}
 
 function download() {
   const item = new EventEmitter();

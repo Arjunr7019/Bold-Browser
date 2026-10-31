@@ -33,8 +33,8 @@ function sessionDownloads(ses) {
  * Security note (mirrors docs/threat-model.md path-traversal mitigation
  * in the CEF sibling project): the suggested filename from a download is
  * never trusted as-is for the final path. It's sanitized to a bare
- * filename (no directory components) and joined against the fixed
- * downloads directory only.
+ * filename (no directory components). Every candidate save path is resolved
+ * and checked against the downloads directory before any filesystem lookup.
  */
 function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebContents = () => false } = {}) {
   let disposed = false;
@@ -47,8 +47,13 @@ function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebConte
       downloadsDir = app.getPath('downloads'); // configured dir missing/invalid -> safe fallback
     }
     const safeName = sanitizeFilename(item.getFilename());
-    let targetPath = path.join(downloadsDir, safeName);
-    targetPath = dedupeIfExists(targetPath);
+    let targetPath;
+    try {
+      targetPath = dedupeIfExists(downloadsDir, safeName);
+    } catch {
+      item.cancel();
+      return;
+    }
 
     item.setSavePath(targetPath);
 
@@ -101,20 +106,35 @@ function attachDownloadsToSession(ses, { onUpdate, getDownloadsDir, ownsWebConte
 /** Strips any path components and disallowed characters, leaving a bare,
  * safe filename. Never trust a suggested filename as a path. */
 function sanitizeFilename(name) {
-  const base = path.basename(name || 'download');
-  const cleaned = base.replace(/[^a-zA-Z0-9._\-() ]/g, '_');
-  return cleaned || 'download';
+  // Treat both slash styles as separators, even on POSIX hosts.
+  const base = path.win32.basename(name || 'download');
+  const cleaned = base.replace(/[^a-zA-Z0-9._\-() ]/g, '_').replace(/[. ]+$/g, '');
+  if (!cleaned) return 'download'; // Includes ".", "..", and whitespace-only names.
+  // Device names remain reserved with extensions and in any letter case.
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(cleaned)) return `_${cleaned}`;
+  return cleaned;
 }
 
-function dedupeIfExists(targetPath) {
+function containedDownloadPath(downloadsDir, filename) {
+  const root = path.resolve(downloadsDir);
+  const target = path.resolve(root, filename);
+  const relative = path.relative(root, target);
+  // Require an immediate child, rejecting the root itself and all traversal.
+  if (!relative || relative === '..' || path.isAbsolute(relative) || path.basename(relative) !== relative) {
+    throw new Error('Download target must be a file inside the downloads directory');
+  }
+  return target;
+}
+
+function dedupeIfExists(downloadsDir, filename) {
+  const targetPath = containedDownloadPath(downloadsDir, filename);
   if (!fs.existsSync(targetPath)) return targetPath;
-  const dir = path.dirname(targetPath);
-  const ext = path.extname(targetPath);
-  const base = path.basename(targetPath, ext);
+  const ext = path.extname(filename);
+  const base = path.basename(filename, ext);
   let i = 1;
   let candidate;
   do {
-    candidate = path.join(dir, `${base} (${i})${ext}`);
+    candidate = containedDownloadPath(downloadsDir, `${base} (${i})${ext}`);
     i += 1;
   } while (fs.existsSync(candidate));
   return candidate;
