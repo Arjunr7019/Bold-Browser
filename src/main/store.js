@@ -2,6 +2,58 @@
 
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isNonemptyString = value => typeof value === 'string' && value.trim().length > 0;
+const isTimestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const isPageEntry = (entry, timestamp) => isRecord(entry) && isNonemptyString(entry.url) &&
+  typeof entry.title === 'string' && isTimestamp(entry[timestamp]);
+const isPermissionEntry = (key, entry) => isRecord(entry) && isNonemptyString(entry.origin) &&
+  isNonemptyString(entry.permission) && key === `${entry.origin}|${entry.permission}` &&
+  ['granted', 'denied'].includes(entry.decision) && isTimestamp(entry.decidedAt);
+const isExtensionEntry = (key, entry) => isRecord(entry) && typeof entry.path === 'string' &&
+  path.isAbsolute(entry.path) && key === entry.path && isNonemptyString(entry.id) &&
+  typeof entry.name === 'string' && typeof entry.version === 'string' &&
+  typeof entry.enabled === 'boolean' && isTimestamp(entry.addedAt) &&
+  (entry.lastError === null || typeof entry.lastError === 'string');
+
+function loadValidated(store, fallback, validate) {
+  store._canSave = true;
+  let raw;
+  try {
+    raw = fs.readFileSync(store.filePath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      store._canSave = false;
+      console.warn(`[profile] Cannot read ${store.filePath}; using an in-memory fallback.`);
+    }
+    return fallback;
+  }
+  try {
+    const data = JSON.parse(raw);
+    if (validate(data)) return data;
+  } catch {
+    // Invalid JSON and invalid schemas follow the same recovery path.
+  }
+  try {
+    // Keep the original bytes before a later save replaces the damaged file.
+    // Exclusive creation and a unique name also preserve earlier backups.
+    fs.copyFileSync(store.filePath, `${store.filePath}.invalid-${randomUUID()}.json`, fs.constants.COPYFILE_EXCL);
+  } catch {
+    store._canSave = false;
+    console.warn(`[profile] Cannot back up invalid ${store.filePath}; using an in-memory fallback.`);
+  }
+  return fallback;
+}
+
+function saveStore(store, data, space) {
+  if (!store._canSave) return;
+  fs.mkdirSync(path.dirname(store.filePath), { recursive: true });
+  const tmp = store.filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, space), 'utf8');
+  fs.renameSync(tmp, store.filePath);
+}
 
 /**
  * Minimal persisted store for profile-scoped data: settings, bookmarks,
@@ -18,23 +70,18 @@ class JsonStore {
   }
 
   _load() {
-    try {
-      const raw = fs.readFileSync(this.filePath, 'utf8');
-      this.data = { ...this.data, ...JSON.parse(raw) };
-    } catch {
-      // No file yet, or corrupt — start from defaults rather than crash.
-    }
+    const loaded = loadValidated(this, {}, data => isRecord(data) &&
+      Object.entries(data).every(([key, value]) => Object.hasOwn(this.data, key) &&
+        typeof value === typeof this.data[key]));
+    this.data = { ...this.data, ...loaded };
   }
 
   save() {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
-    fs.renameSync(tmp, this.filePath); // atomic replace, same pattern as filter lists
+    saveStore(this, this.data, 2);
   }
 
   get(key, fallback) {
-    return key in this.data ? this.data[key] : fallback;
+    return Object.hasOwn(this.data, key) ? this.data[key] : fallback;
   }
 
   set(key, value) {
@@ -51,11 +98,8 @@ class HistoryStore {
   }
 
   _load() {
-    try {
-      this.entries = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-    } catch {
-      this.entries = [];
-    }
+    this.entries = loadValidated(this, [], data => Array.isArray(data) &&
+      data.every(entry => isPageEntry(entry, 'visitedAt')));
   }
 
   add(url, title) {
@@ -74,10 +118,7 @@ class HistoryStore {
   }
 
   _save() {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.entries), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    saveStore(this, this.entries);
   }
 }
 
@@ -89,11 +130,8 @@ class BookmarkStore {
   }
 
   _load() {
-    try {
-      this.items = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-    } catch {
-      this.items = [];
-    }
+    this.items = loadValidated(this, [], data => Array.isArray(data) &&
+      data.every(entry => isPageEntry(entry, 'addedAt')));
   }
 
   add(url, title) {
@@ -112,10 +150,7 @@ class BookmarkStore {
   }
 
   _save() {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.items), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    saveStore(this, this.items);
   }
 }
 
@@ -132,11 +167,8 @@ class PermissionStore {
   }
 
   _load() {
-    try {
-      this.entries = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-    } catch {
-      this.entries = {};
-    }
+    this.entries = loadValidated(this, {}, data => isRecord(data) &&
+      Object.entries(data).every(([key, entry]) => isPermissionEntry(key, entry)));
   }
 
   _key(origin, permission) {
@@ -168,10 +200,7 @@ class PermissionStore {
   }
 
   _save() {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.entries), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    saveStore(this, this.entries);
   }
 }
 
@@ -193,11 +222,8 @@ class ExtensionStore {
   }
 
   _load() {
-    try {
-      this.entries = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-    } catch {
-      this.entries = {};
-    }
+    this.entries = loadValidated(this, {}, data => isRecord(data) &&
+      Object.entries(data).every(([key, entry]) => isExtensionEntry(key, entry)));
   }
 
   add(entry) {
@@ -250,10 +276,7 @@ class ExtensionStore {
   }
 
   _save() {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tmp = this.filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.entries), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    saveStore(this, this.entries);
   }
 }
 
