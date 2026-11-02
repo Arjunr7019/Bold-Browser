@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { JsonStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore } = require('../src/main/store');
+const { JsonStore, SessionStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore } = require('../src/main/store');
 
 const defaults = { homepage: 'https://example.test/', javascriptEnabled: true, theme: 'light' };
 const timestamp = '2026-10-31T00:00:00.000Z';
@@ -17,6 +17,7 @@ const permissionKey = `${permissionEntry.origin}|${permissionEntry.permission}`;
 const extensionPath = path.resolve('fixtures', 'extension');
 const extensionEntry = { path: extensionPath, id: 'extension-id', name: 'Example', version: '1.0',
   enabled: true, addedAt: timestamp, lastError: null };
+const sessionWindow = { activeIndex: 0, tabs: [{ url: page.url, pinned: true, muted: false }] };
 
 function directory(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bold-store-'));
@@ -37,6 +38,17 @@ function backups(file) {
 }
 
 const stores = [
+  { name: 'session', create: file => new SessionStore(file), empty: [], read: store => store.windows,
+    valid: [sessionWindow], loaded: [sessionWindow],
+    invalid: [null, {}, true, [null], [{}], [{ tabs: null, activeIndex: 0 }],
+      [{ ...sessionWindow, activeIndex: -1 }], [{ ...sessionWindow, activeIndex: 1 }],
+      [{ ...sessionWindow, activeIndex: '0' }],
+      ...[null, {}, { url: page.url }, { url: 'invalid', pinned: false, muted: false },
+        { url: 'javascript:alert(1)', pinned: false, muted: false },
+        { url: page.url, pinned: 'true', muted: false }].map(tab => ({ tabs: [tab], activeIndex: 0 }))
+        .map(window => [window])],
+    mutate(store) { store.save([sessionWindow]); },
+  },
   { name: 'settings', create: file => new JsonStore(file, defaults),
     empty: defaults, read: store => store.data, valid: { theme: 'dark' },
     loaded: { ...defaults, theme: 'dark' },
@@ -206,7 +218,7 @@ test('valid empty containers and inherited setting names do not become user data
   const dir = directory(t);
   for (const [index, spec] of stores.entries()) {
     const file = path.join(dir, `${index}.json`);
-    fs.writeFileSync(file, JSON.stringify(['history', 'bookmarks'].includes(spec.name) ? [] : {}));
+    fs.writeFileSync(file, JSON.stringify(['session', 'history', 'bookmarks'].includes(spec.name) ? [] : {}));
     assert.deepEqual(spec.read(spec.create(file)), spec.empty);
     assert.deepEqual(backups(file), []);
   }

@@ -90,6 +90,27 @@ class JsonStore {
   }
 }
 
+function isSessionWindow(value) {
+  return isRecord(value) && Array.isArray(value.tabs) &&
+    Number.isInteger(value.activeIndex) && value.activeIndex >= 0 &&
+    value.activeIndex < Math.max(1, value.tabs.length) &&
+    value.tabs.every(tab => isRecord(tab) && isNonemptyString(tab.url) &&
+      URL.canParse(tab.url) && new URL(tab.url).protocol !== 'javascript:' &&
+      typeof tab.pinned === 'boolean' && typeof tab.muted === 'boolean');
+}
+
+class SessionStore {
+  constructor(filePath) {
+    this.filePath = filePath;
+    this.windows = loadValidated(this, [], data => Array.isArray(data) && data.every(isSessionWindow));
+  }
+
+  save(windows) {
+    this.windows = windows;
+    saveStore(this, windows, 2);
+  }
+}
+
 class HistoryStore {
   constructor(filePath) {
     this.filePath = filePath;
@@ -280,4 +301,4 @@ class ExtensionStore {
   }
 }
 
-module.exports = { JsonStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore };
+module.exports = { JsonStore, SessionStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore };

@@ -113,11 +113,14 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           tag="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
-          printf 'Automated build of Bold Browser %s.\n\nCommit: %s\nBranch: %s\nBuild log: %s/%s/actions/runs/%s\n\nDownloads:\n- Windows x64: .exe installer\n- Linux x64: .deb and AppImage\n- macOS Intel: mac-x64.pkg\n- macOS Apple silicon: mac-arm64.pkg\n\nThese installers are unsigned and the macOS packages are not notarized.\nSHA256SUMS.txt contains the SHA-256 checksums for all installers.\n' \
-            "$version" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > release-notes.md
+          {
+            printf 'Automated build of Bold Browser %s.\n\n## What changed\n\n' "$version"
+            git show --no-patch --format='%s%n%n%b' "$GITHUB_SHA"
+            printf '\n## Build details\n\nCommit: %s\nBranch: %s\nBuild log: %s/%s/actions/runs/%s\n\nDownloads:\n- Windows x64: .exe installer\n- Linux x64: .deb and AppImage\n- macOS Intel: mac-x64.pkg\n- macOS Apple silicon: mac-arm64.pkg\n\nThese installers are unsigned and the macOS packages are not notarized.\nSHA256SUMS.txt contains the SHA-256 checksums for all installers.\n' \
+              "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > release-notes.md
           gh release create "$tag" release-assets/* \
             --target "$GITHUB_SHA" \
             --title "Bold Browser ${version} - build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
             --notes-file release-notes.md \
-            --prerelease \
-            --latest=false
+            --latest

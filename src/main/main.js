@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
 const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
 const { getNormalProfile, createIncognitoProfile } = require('./profile');
+const { SessionPersistence } = require('./sessionPersistence');
 const { CompatibleEngine } = require('./adblock/compatibleEngine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
 const braveEngine = require('./adblock/braveEngine');
@@ -32,6 +33,14 @@ registerBoldScheme();
 // profile + adblock/cosmetic engines.
 const windows = new Map(); // winId -> { win, tabManager, profile, adblock, cosmetic, incognito }
 const downloadsByWindow = new Map(); // winId -> record[]
+let sessionPersistence = null;
+function getSessionPersistence() {
+  if (!sessionPersistence) {
+    sessionPersistence = new SessionPersistence(path.join(app.getPath('userData'), 'profiles', 'default', 'session.json'));
+  }
+  return sessionPersistence;
+}
+app.on('before-quit', () => sessionPersistence?.beginQuit());
 const permissionPrompts = new PermissionPrompts((contents) => {
   // Detached background views are still owned by their TabManager.
   for (const entry of windows.values()) {
@@ -141,8 +150,19 @@ function promptUserForPermission(origin, permission, label, requestingWebContent
   return permissionPrompts.request(origin, permission, label, requestingWebContents);
 }
 
-function createWindow({ incognito = false, show = true } = {}) {
+function createWindow({ incognito = false, show = true, restoredSession = null } = {}) {
   const profile = incognito ? createIncognitoProfile() : getNormalProfile(app.getPath('userData'));
+  const persistence = incognito ? null : getSessionPersistence();
+  const startupBehavior = profile.settings.get('startupBehavior', 'homepage');
+  const initialSession = (!incognito && restoredSession?.tabs.length) ? restoredSession : {
+    tabs: [{
+      url: startupBehavior === 'homepage' ? profile.settings.get('homepage', 'https://example.com') : DEFAULT_NEW_TAB_URL,
+      pinned: false,
+      muted: false,
+    }],
+    activeIndex: 0,
+  };
+  let initializingTabs = true;
   const initialTheme = profile.settings.get('theme', 'light') === 'dark' ? 'dark' : 'light';
   // Resolve the theme from this profile on every internal-document request.
   registerBoldProtocolHandlerForSession(profile.ses, { getTheme: () => profile.settings.get('theme', 'light') });
@@ -191,6 +211,7 @@ function createWindow({ incognito = false, show = true } = {}) {
     onBeforeInput,
     onTabUpdate: (state) => {
       if (!win.isDestroyed()) win.webContents.send('tabs:update', state);
+      if (!initializingTabs) persistence?.updateWindow(win.id, tabManager.serializeSession());
     },
     cosmetic: {
       engine: cosmetic,
@@ -223,20 +244,30 @@ function createWindow({ incognito = false, show = true } = {}) {
 
   windows.set(win.id, { win, tabManager, profile, adblock, cosmetic, brave, incognito });
   downloadsByWindow.set(win.id, []);
+  persistence?.updateWindow(win.id, initialSession);
 
   // A reload or renderer failure must not leave an invisible panel's space reserved.
   win.webContents.on('did-start-loading', () => tabManager.setChromePanelBottom(0));
   win.webContents.on('render-process-gone', () => tabManager.setChromePanelBottom(0));
 
+  win.webContents.once('did-finish-load', () => {
+    const tabs = initialSession.tabs.map(tab => {
+      const created = tabManager.createTab(tab.url, { pinned: tab.pinned, activate: false });
+      tabManager.setMuted(created.id, tab.muted);
+      return created;
+    });
+    tabManager.activateTab(tabs[initialSession.activeIndex]?.id || tabs[0].id);
+    initializingTabs = false;
+    persistence?.updateWindow(win.id, tabManager.serializeSession());
+  });
   win.webContents.on('did-finish-load', () => {
-    const startupBehavior = profile.settings.get('startupBehavior', 'homepage');
-    const homepage = profile.settings.get('homepage', 'https://example.com');
-    tabManager.createTab(startupBehavior === 'homepage' ? homepage : DEFAULT_NEW_TAB_URL);
+    win.webContents.send('tabs:update', tabManager.serialize());
   });
 
   win.webContents.on('before-input-event', onBeforeInput);
 
   win.on('closed', () => {
+    persistence?.closeWindow(win.id);
     permissionPrompts.cancelForWindow(win);
     detachDownloads({ cancel: incognito });
     tabManager.dispose();
@@ -250,6 +281,15 @@ function createWindow({ incognito = false, show = true } = {}) {
   });
 
   return win;
+}
+
+function createStartupWindows({ show = true } = {}) {
+  const profile = getNormalProfile(app.getPath('userData'));
+  const saved = profile.settings.get('startupBehavior') === 'continue'
+    ? getSessionPersistence().savedWindows() : [];
+  return saved.length
+    ? saved.map(restoredSession => createWindow({ show, restoredSession }))
+    : [createWindow({ show })];
 }
 
 /** Opens a small window showing an extension's own popup page
@@ -619,7 +659,7 @@ function startApp() {
   app.whenReady().then(() => {
     registerBoldProtocolHandlerForSession(session.defaultSession);
     registerIpcHandlers();
-    createWindow();
+    createStartupWindows();
     if (!braveEngine.isAvailable()) {
       console.info('[adblock] Using Ghostery (optional Rust engine unavailable).');
     } else {
@@ -630,7 +670,7 @@ function startApp() {
     refreshTimer.unref();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) createStartupWindows();
     });
   });
 
@@ -639,7 +679,7 @@ function startApp() {
   });
 }
 
-module.exports = { startApp, createWindow, registerIpcHandlers, windowEntryFor };
+module.exports = { startApp, createWindow, createStartupWindows, registerIpcHandlers, windowEntryFor };
 
 // Defense-in-depth alongside sandbox:true / contextIsolation:true above —
 // explicitly deny attaching webviews.

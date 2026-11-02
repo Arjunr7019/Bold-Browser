@@ -136,6 +136,7 @@ class TabManager {
       id,
       view,
       url,
+      sessionUrl: url, // Keep the destination when a generated error page is shown.
       title: url,
       loading: true,
       pinned,
@@ -221,10 +222,12 @@ class TabManager {
     on('did-navigate', (_e, url) => {
       applyBackground(url); // Includes the final URL after server redirects.
       tab.url = url;
+      if (url !== tab._errorPageUrl) tab.sessionUrl = url;
       this._emit();
     });
     on('did-navigate-in-page', (_e, url) => {
       tab.url = url;
+      if (url !== tab._errorPageUrl) tab.sessionUrl = url;
       this._emit();
     });
     on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -232,7 +235,9 @@ class TabManager {
       if (!isMainFrame) return;
       tab.loading = false;
       const html = errorPageHtml(validatedURL, errorDescription, errorCode);
-      wc.loadURL('data:text/html,' + encodeURIComponent(html));
+      tab.sessionUrl = validatedURL || tab.sessionUrl;
+      tab._errorPageUrl = 'data:text/html,' + encodeURIComponent(html);
+      wc.loadURL(tab._errorPageUrl);
       this._emit();
     });
 
@@ -544,6 +549,7 @@ class TabManager {
     if (!tab) return;
     const searchEngineUrl = this.profile.settings.get('searchEngineUrl', 'https://duckduckgo.com/?q=%s');
     const normalized = normalizeUrlOrSearch(url, searchEngineUrl);
+    tab.sessionUrl = normalized;
     if (isBoldUrl(normalized) !== tab._internalView) {
       this._replaceTabView(tab, normalized);
       return;
@@ -566,6 +572,7 @@ class TabManager {
     tab.view = view;
     tab._internalView = isBoldUrl(url);
     tab.url = url;
+    tab.sessionUrl = url;
     tab.title = url;
     tab.loading = true;
     tab.favicon = null;
@@ -620,6 +627,16 @@ class TabManager {
 
   activeTab() {
     return this.activeId ? this.tabs.get(this.activeId) : null;
+  }
+
+  serializeSession() {
+    return {
+      activeIndex: Math.max(0, this.order.indexOf(this.activeId)),
+      tabs: this.order.map(id => {
+        const tab = this.tabs.get(id);
+        return { url: tab.sessionUrl, pinned: tab.pinned, muted: tab.muted };
+      }),
+    };
   }
 
   serialize() {
