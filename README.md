@@ -1,6 +1,6 @@
 # Bold Browser (Electron edition)
 
-A Chromium-based desktop browser for Windows and Linux with built-in
+A Chromium-based desktop browser for Windows, Linux, and macOS with built-in
 ad/tracker blocking, built on **Electron** instead of raw CEF — see
 [`docs/electron-vs-cef.md`](docs/electron-vs-cef.md) for why you'd pick
 one over the other, and the sibling `bold-browser` (CEF/C++) project for
@@ -265,7 +265,16 @@ isolated profile under `build/adblock-smoke`.
 ```bash
 npm run dist:win     # Windows NSIS installer
 npm run dist:linux   # Linux AppImage + .deb
+npm run dist:mac     # macOS .pkg (run on macOS)
 ```
+
+Every push to any GitHub branch runs the
+[installer workflow](.github/workflows/release.yml). After tests and all platform
+builds pass, it publishes Windows x64 `.exe`, Linux x64 `.deb`/AppImage, and macOS
+Intel/Apple silicon `.pkg` installers in
+[Releases](https://github.com/Arjunr7019/Bold-Browser/releases), with SHA-256 checksums.
+Each push creates a separate prerelease for its latest commit. Local commits
+start a build after `git push`. See [RELEASE.md](RELEASE.md) for details.
 
 See `electron-builder`'s config in `package.json` under `"build"`. Real
 icons are already in place under `resources/icons/`. The build config

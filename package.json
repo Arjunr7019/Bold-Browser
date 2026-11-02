@@ -2,6 +2,7 @@
   "name": "bold-browser",
   "version": "1.1.4",
   "description": "A Chromium-based desktop browser with built-in ad blocking, built on Electron.",
+  "homepage": "https://github.com/Arjunr7019/Bold-Browser",
   "main": "src/main/bootstrap.js",
   "author": "Bold Browser project",
   "license": "UNLICENSED",
@@ -18,6 +19,7 @@
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac",
     "test": "node --test test/*.test.js",
     "test:startup:electron": "node scripts/run-electron.js scripts/startup-smoke.js",
     "test:adblock:electron": "node scripts/run-electron.js scripts/adblock-smoke.js",
@@ -37,7 +39,7 @@
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",
-    "electron": "^45.0.0",
+    "electron": "^45.2.1",
     "electron-builder": "^24.13.3"
   },
   "dependencies": {
@@ -49,6 +51,7 @@
   "build": {
     "appId": "com.boldbrowser.app",
     "productName": "Bold Browser",
+    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -82,6 +85,7 @@
       "createStartMenuShortcut": true
     },
     "linux": {
+      "maintainer": "Bold Browser project",
       "target": [
         {
           "target": "AppImage",
@@ -98,6 +102,11 @@
       ],
       "icon": "resources/icons/icon.png",
       "category": "Network;WebBrowser;"
+    },
+    "mac": {
+      "target": "pkg",
+      "icon": "resources/icons/icon.png",
+      "category": "public.app-category.productivity"
     }
   }
 }
