@@ -61,6 +61,14 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Configure Electron sandbox on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # The npm archive cannot preserve the root ownership required by Chromium.
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
       - name: Verify Electron GPU startup preferences
         shell: bash
         run: |
