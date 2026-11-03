@@ -9,12 +9,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const visible = process.argv.includes('--visible');
+const gpuMode = process.argv.find(arg => arg.startsWith('--hardware-acceleration='))?.split('=')[1]
+  || (visible ? 'on' : 'off');
+assert.ok(['on', 'off', 'default'].includes(gpuMode), 'Unknown hardware acceleration test mode');
 
 const root = path.join(__dirname, '../build/adblock-smoke/startup-' + Date.now());
 app.setPath('userData', root);
-if (!visible) app.disableHardwareAcceleration();
 fs.mkdirSync(path.join(root, 'profiles/default'), { recursive: true });
-fs.writeFileSync(path.join(root, 'profiles/default/settings.json'), JSON.stringify({ homepage: 'https://fixture.test/' }));
+const settings = { homepage: 'https://fixture.test/' };
+if (gpuMode !== 'default') settings.hardwareAcceleration = gpuMode === 'on';
+fs.writeFileSync(path.join(root, 'profiles/default/settings.json'), JSON.stringify(settings));
+let disableCalls = 0;
+const disableHardwareAcceleration = app.disableHardwareAcceleration.bind(app);
+app.disableHardwareAcceleration = () => {
+  assert.equal(app.isReady(), false, 'GPU policy must be applied before readiness');
+  disableCalls++;
+  disableHardwareAcceleration();
+};
+const gpuReady = new Promise(resolve => app.once('gpu-info-update', resolve));
 // Fresh, valid filter fixtures keep startup's background update offline.
 fs.mkdirSync(path.join(root, 'filterlists'), { recursive: true });
 for (const list of ['easylist', 'easyprivacy']) {
@@ -57,6 +69,12 @@ async function until(check, message) {
   throw new Error(message);
 }
 app.whenReady().then(async () => {
+  assert.equal(disableCalls, gpuMode === 'off' ? 1 : 0, 'Package entry ignored the saved GPU policy');
+  await gpuReady;
+  if (gpuMode === 'off') {
+    assert.equal(app.isHardwareAccelerationEnabled(), false, 'Electron hardware acceleration is still enabled');
+  }
+  console.log(`PASS GPU startup: ${gpuMode}, hardware acceleration enabled=${app.isHardwareAccelerationEnabled()}`);
   await until(() => BrowserWindow.getAllWindows().length === 1, 'Package entry did not create its startup window');
   const [win] = BrowserWindow.getAllWindows();
   const { windowEntryFor } = require('../src/main/main');

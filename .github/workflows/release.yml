@@ -61,6 +61,17 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Verify Electron GPU startup preferences
+        shell: bash
+        run: |
+          for mode in off on default; do
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              xvfb-run -a npm run test:startup:electron -- --hardware-acceleration="$mode"
+            else
+              npm run test:startup:electron -- --hardware-acceleration="$mode"
+            fi
+          done
+
       - name: Build installers
         run: npm run ${{ matrix.script }} -- --${{ matrix.arch }} --publish never
 

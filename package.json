@@ -1,6 +1,6 @@
 {
   "name": "bold-browser",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "A Chromium-based desktop browser with built-in ad blocking, built on Electron.",
   "homepage": "https://github.com/Arjunr7019/Bold-Browser",
   "main": "src/main/bootstrap.js",

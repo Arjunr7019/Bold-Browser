@@ -30,6 +30,11 @@ const DEFAULT_SETTINGS = {
   hardwareAcceleration: true,
 };
 
+// Safe before app readiness: loading settings must not create an Electron session.
+function loadProfileSettings(profileDir) {
+  return new JsonStore(path.join(profileDir, 'settings.json'), DEFAULT_SETTINGS);
+}
+
 /**
  * BrowserProfile wraps an Electron session partition plus the persisted
  * stores (settings, history, bookmarks) that go with it.
@@ -51,7 +56,7 @@ class BrowserProfile {
     this.ses = session.fromPartition(partition, { cache: true });
 
     if (persistent) {
-      this.settings = new JsonStore(path.join(userDataDir, 'settings.json'), DEFAULT_SETTINGS);
+      this.settings = loadProfileSettings(userDataDir);
       this.history = new HistoryStore(path.join(userDataDir, 'history.json'));
       this.bookmarks = new BookmarkStore(path.join(userDataDir, 'bookmarks.json'));
       this.permissions = new PermissionStore(path.join(userDataDir, 'permissions.json'));
@@ -148,4 +153,4 @@ function createIncognitoProfile() {
   });
 }
 
-module.exports = { BrowserProfile, getNormalProfile, createIncognitoProfile };
+module.exports = { BrowserProfile, getNormalProfile, createIncognitoProfile, loadProfileSettings };

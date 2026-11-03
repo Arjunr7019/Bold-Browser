@@ -5,7 +5,7 @@ const path = require('path');
 const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
 const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
-const { getNormalProfile, createIncognitoProfile } = require('./profile');
+const { getNormalProfile, createIncognitoProfile, loadProfileSettings } = require('./profile');
 const { SessionPersistence } = require('./sessionPersistence');
 const { CompatibleEngine } = require('./adblock/compatibleEngine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
@@ -663,6 +663,11 @@ function safeHost(url) {
 // keep require.main pointed at its own "electron" module, even for the
 // app entry file, so require.main === module is not a startup signal.
 function startApp() {
+  // GPU policy is process-wide and must be set synchronously before app readiness.
+  // Read the normal profile's settings without constructing its Electron session.
+  const settings = loadProfileSettings(path.join(app.getPath('userData'), 'profiles', 'default'));
+  if (settings.get('hardwareAcceleration') === false) app.disableHardwareAcceleration();
+
   app.whenReady().then(() => {
     registerBoldProtocolHandlerForSession(session.defaultSession);
     registerIpcHandlers();
