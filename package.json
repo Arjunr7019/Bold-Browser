@@ -36,7 +36,8 @@
     "test:theme:electron": "node scripts/run-electron.js scripts/theme-smoke.js",
     "test:startup-theme:electron": "node scripts/run-electron.js scripts/startup-theme-smoke.js",
     "test:history-theme:electron": "node scripts/run-electron.js scripts/history-theme-smoke.js",
-    "test:session:electron": "node scripts/run-electron.js scripts/session-restore-smoke.js"
+    "test:session:electron": "node scripts/run-electron.js scripts/session-restore-smoke.js",
+    "test:facebook:electron": "node scripts/run-electron.js scripts/facebook-filter-smoke.js"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.6.0",

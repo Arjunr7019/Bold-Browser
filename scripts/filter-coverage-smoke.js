@@ -13,6 +13,7 @@ const native = require('../src/main/adblock/braveEngine');
 const root = path.join(__dirname, '../build/adblock-smoke/filter-coverage-' + Date.now());
 const targetHost = 'adblock.turtlecute.org';
 const targetUrl = `https://${targetHost}/fixture`;
+const scriptPaths = ['/widget/ads.js', '/ads.js', '/pagead.js', '/advertisement.js', '/analytics.js'];
 app.setPath('userData', root);
 app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
@@ -34,7 +35,7 @@ function configure(ses) {
   ses.protocol.handle('https', request => {
     const url = new URL(request.url);
     hits.push(url);
-    if (url.pathname === '/widget/ads.js' || url.pathname === '/pagead.js') {
+    if (scriptPaths.includes(url.pathname)) {
       return new Response('window.fixtureScriptExecuted = true;', {
         headers: { 'content-type': 'text/javascript', 'cache-control': 'no-store' },
       });
@@ -53,7 +54,7 @@ function configure(ses) {
             document.head.appendChild(script);
           });
         }
-        Promise.all([probe('ads', '/widget/ads.js'), probe('pagead', '/pagead.js')])
+        Promise.all(${JSON.stringify(scriptPaths)}.map(url => probe(url, url + '?probe=1')))
           .then(() => { window.probesReady = true; });
       </script></body>`, {
       headers: { 'content-type': 'text/html', 'cache-control': 'no-store' },
@@ -71,9 +72,9 @@ async function verify(tab, hits, { blocked, hidden }) {
   const contents = tab.view.webContents;
   await until(() => contents.executeJavaScript('window.probesReady === true'), 'Script probes did not complete');
   const outcome = blocked ? 'blocked' : 'loaded';
-  assert.deepEqual(await contents.executeJavaScript('window.probes'), { ads: outcome, pagead: outcome });
-  const scriptHits = hits.filter(url => ['/widget/ads.js', '/pagead.js'].includes(url.pathname));
-  assert.equal(scriptHits.length, blocked ? 0 : 2, 'Only allowed scripts may reach the fixture handler');
+  assert.deepEqual(await contents.executeJavaScript('window.probes'), Object.fromEntries(scriptPaths.map(path => [path, outcome])));
+  const scriptHits = hits.filter(url => scriptPaths.includes(url.pathname));
+  assert.equal(scriptHits.length, blocked ? 0 : scriptPaths.length, 'Only allowed scripts may reach the fixture handler');
 
   const display = hidden ? 'none' : 'block';
   await until(() => contents.executeJavaScript(
@@ -82,7 +83,7 @@ async function verify(tab, hits, { blocked, hidden }) {
   assert.equal(await contents.executeJavaScript(`
     (() => {
       const dynamic = document.createElement('div');
-      dynamic.className = 'textads';
+      dynamic.className = 'textads adsbygoogle';
       dynamic.textContent = 'Dynamic ad';
       document.body.appendChild(dynamic);
       return getComputedStyle(dynamic).display;
@@ -111,7 +112,13 @@ app.whenReady().then(async () => {
       const hits = configure(profile.ses);
       hits.length = 0;
       await until(() => manager.activeTab() && !manager.activeTab().loading, 'Initial tab did not load');
-      await verify(manager.activeTab(), hits, { blocked: true, hidden: true });
+      if (manager.activeTab().url !== targetUrl) {
+        hits.length = 0;
+        await verify(await loadedTab(manager, targetUrl), hits, { blocked: true, hidden: true });
+      } else await verify(manager.activeTab(), hits, { blocked: true, hidden: true });
+
+      hits.length = 0;
+      await verify(await loadedTab(manager, 'https://adblocktester.pages.dev/fixture'), hits, { blocked: true, hidden: true });
 
       hits.length = 0;
       await verify(await loadedTab(manager, 'https://unrelated.example/fixture'), hits, { blocked: false, hidden: false });
@@ -135,7 +142,7 @@ app.whenReady().then(async () => {
 
       win.destroy();
       if (incognito) await profile.dispose();
-      console.log(`PASS ${mode} ${incognito ? 'private' : 'normal'}: both scripts cancelled; static/dynamic cosmetics, site scope, visible content and protection switches verified`);
+      console.log(`PASS ${mode} ${incognito ? 'private' : 'normal'}: all five script paths cancelled; static/dynamic cosmetics, site scope, visible content and protection switches verified`);
     }
   }
   clearTimeout(deadline);

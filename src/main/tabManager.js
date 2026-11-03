@@ -4,6 +4,7 @@ const path = require('path');
 const { WebContentsView } = require('electron');
 const braveEngine = require('./adblock/braveEngine');
 const { internalPageBackground } = require('./internalPages');
+const { isFacebookUrl, facebookFilterScript } = require('./sitescripts/facebookAdFilter');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
 const TAB_PRELOAD = path.join(__dirname, '..', 'preload', 'tab-preload.js');
@@ -272,6 +273,7 @@ class TabManager {
     on('dom-ready', () => {
       this._applyCosmeticFilters(tab);
       this._applyBraveEngineCosmetics(tab);
+      this.applyFacebookFiltering(tab);
     });
 
     // Only main-process createTab/navigate calls may enter bold://.
@@ -317,6 +319,15 @@ class TabManager {
       this.createTab(url);
       return { action: 'deny' };
     });
+  }
+
+  applyFacebookFiltering(tab) {
+    const contents = tab.view.webContents;
+    if (contents.isDestroyed() || !isFacebookUrl(contents.getURL()) ||
+        contents.getLastWebPreferences().javascript === false) return;
+    const host = new URL(contents.getURL()).hostname;
+    const enabled = Boolean(this.cosmetic?.isEnabledForHost(host));
+    contents.executeJavaScriptInIsolatedWorld(1001, [{ code: facebookFilterScript(enabled) }]).catch(() => {});
   }
 
   _applyCosmeticFilters(tab) {

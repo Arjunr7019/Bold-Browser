@@ -106,3 +106,20 @@ if (window.top === window && ['http:', 'https:'].includes(location.protocol)) {
     refreshYouTubeProtection();
   }
 }
+
+// Install Facebook response filtering before the first inline script. The
+// bundled script receives no Electron APIs or caller-supplied code/URLs.
+{
+  const { ipcRenderer, webFrame } = require('electron');
+  if (['facebook.com', 'www.facebook.com', 'web.facebook.com', 'm.facebook.com'].includes(location.hostname)) {
+    function refreshFacebookProtection() {
+      try {
+        const config = ipcRenderer.sendSync('facebook:getProtection');
+        const script = config?.enabled ? config.script : 'window.__boldFacebookAdSkip?.setEnabled(false);';
+        webFrame.executeJavaScript(script).catch(() => {});
+      } catch (error) { console.warn('[BoldFacebook]', error.message); }
+    }
+    ipcRenderer.on('facebook:refreshProtection', refreshFacebookProtection);
+    refreshFacebookProtection();
+  }
+}

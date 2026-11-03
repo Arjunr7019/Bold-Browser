@@ -29,6 +29,11 @@ the supplemental list and static/dynamic cosmetic selectors in
 `cosmetic-starter.txt`. Run `npm run test:filter-coverage:electron` to verify
 them through production tabs, CSS injection and request filtering with local
 responses, both network engines, and normal/private profiles.
+The reported Adblock Tester screenshot matches https://adblocktester.pages.dev/.
+Its four `ads.js`, `pagead.js`, `advertisement.js` and `analytics.js` probe filenames
+(including query strings) are covered on both test domains. Scoped cosmetic
+rules cover its ad-shaped bait elements as well. These filename rules leave
+ordinary sites' same-named scripts available.
 
 The browser refreshes missing/stale lists in the background on startup, then
 checks every 24 hours. Settings can also request a refresh. Downloads follow
@@ -100,6 +105,24 @@ before dispatch with both Ghostery and the available Rust engine.
 The `--require-native` variant fails instead of accepting the Ghostery fallback.
 
 ## Scope
+
+Facebook protection combines isolated DOM filtering with a document-start helper
+on `facebook.com`, `www.facebook.com`, `web.facebook.com` and `m.facebook.com`.
+Recognizable sponsored feed/Reels/Marketplace records and sidebar ad units are
+removed from bootstrap JSON and GraphQL JSON/text/line-stream responses, including
+fetch and XHR. Known in-stream ad metadata is removed without blocking shared
+GraphQL requests or changing content video URLs, pagination or playback position.
+DOM filtering hides clearly labelled sponsored cards and sidebar ad links, watches
+for newly inserted/recycled posts, and restores original styles when disabled.
+Global/site switches control both helpers; the cosmetic switch controls only DOM
+hiding. No browser API or DOM-filter control object is exposed to the website.
+
+Run `npm run test:facebook:electron` for local production-tab tests with both
+engines and normal/private profiles. This verifies known payload/DOM fixtures,
+not every live logged-in feed. Unlabelled or server-stitched ads without distinct
+metadata can still get through; Facebook layout/data changes may need new rules.
+Reference for current ad record shapes:
+https://github.com/uBlockOrigin/uAssets/blob/master/filters/quick-fixes.txt
 
 Network filtering is supplemented by a bundled YouTube protection script.
 The isolated preload installs it in the main world before the first page script.

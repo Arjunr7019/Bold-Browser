@@ -93,3 +93,5 @@
 ! User-reported script probes on adblock.turtlecute.org.
 /pagead.js$script,domain=adblock.turtlecute.org,important
 /widget/ads.$script,domain=adblock.turtlecute.org,important
+! Exact script basenames used by the reported Adblock Tester screenshot.
+/\/(ads|pagead|advertisement|analytics)\.js(?:[?#]|$)/$script,domain=adblock.turtlecute.org|adblocktester.pages.dev,important

@@ -18,6 +18,7 @@ const { PermissionPrompts } = require('./permissionPrompts');
 const { registerBoldScheme, registerBoldProtocolHandlerForSession } = require('./internalPages');
 const { popupUrlFor } = require('./extensions');
 const { registerYouTubeProtection } = require('./sitescripts/youtubeProtection');
+const { registerFacebookProtection } = require('./sitescripts/facebookAdSkip');
 
 const RESOURCES_DIR = path.join(__dirname, '..', '..', 'resources');
 
@@ -404,11 +405,15 @@ function broadcastToProfileWindows(profile, channel, payload) {
   }
 }
 
-function refreshYouTubeProtectionForProfile(profile) {
+function refreshPageProtectionsForProfile(profile) {
   for (const entry of windows.values()) {
     if (entry.profile !== profile) continue;
     for (const tab of entry.tabManager.tabs.values()) {
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.send('youtube:refreshProtection');
+      if (!tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.send('youtube:refreshProtection');
+        tab.view.webContents.send('facebook:refreshProtection');
+      }
+      entry.tabManager.applyFacebookFiltering(tab);
     }
   }
 }
@@ -420,14 +425,16 @@ function registerIpcHandlers() {
     if (!entry || e.sender !== entry.win.webContents || e.senderFrame !== e.sender.mainFrame) return;
     entry.tabManager.setChromePanelBottom(bottom);
   });
-  registerYouTubeProtection(ipcMain, (contents) => {
+  const findTabEntry = (contents) => {
     for (const entry of windows.values()) {
       for (const tab of entry.tabManager.tabs.values()) {
         if (tab.view.webContents === contents) return entry;
       }
     }
     return null;
-  });
+  };
+  registerYouTubeProtection(ipcMain, findTabEntry);
+  registerFacebookProtection(ipcMain, findTabEntry);
   // Native views/windows stay in the main process; invoke replies contain IDs only.
   ipcMain.handle('tabs:new', (e, url) => {
     const tab = windowEntryFor(e)?.tabManager.createTab(url || DEFAULT_NEW_TAB_URL);
@@ -471,14 +478,14 @@ function registerIpcHandlers() {
     if (!entry) return;
     entry.adblock.setEnabled(enabled);
     entry.profile.settings.set('adBlockEnabled', Boolean(enabled));
-    refreshYouTubeProtectionForProfile(entry.profile);
+    refreshPageProtectionsForProfile(entry.profile);
   });
   ipcMain.handle('adblock:setSiteEnabled', (e, host, enabled) => {
     if (!isTrustedSender(e)) return;
     const entry = windowEntryFor(e);
     if (!entry) return;
     entry.adblock.setSiteEnabled(host, enabled);
-    refreshYouTubeProtectionForProfile(entry.profile);
+    refreshPageProtectionsForProfile(entry.profile);
   });
   ipcMain.handle('adblock:updateLists', async (e) => {
     if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
@@ -509,7 +516,7 @@ function registerIpcHandlers() {
     entry.profile.settings.set(key, value);
     if (key === 'adBlockEnabled') entry.adblock.setEnabled(Boolean(value));
     if (['adBlockEnabled', 'youtubeAdSkipEnabled', 'cosmeticFilteringEnabled'].includes(key)) {
-      refreshYouTubeProtectionForProfile(entry.profile);
+      refreshPageProtectionsForProfile(entry.profile);
     }
     // Push the change to every window sharing this profile (e.g. the
     // toolbar's own theme needs to update live when changed from a

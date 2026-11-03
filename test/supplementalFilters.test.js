@@ -39,17 +39,30 @@ function sessionFilters(text, native) {
 }
 
 for (const native of [false, true]) {
-  test(`Turtlecute script probes block only for that site's scripts with ${native ? 'Rust' : 'Ghostery'}`, {
+  test(`reported test-site script probes block only for those sites with ${native ? 'Rust' : 'Ghostery'}`, {
     skip: native && !brave.isAvailable(),
   }, t => {
     const { check } = sessionFilters(manager(t).loadAvailableText(), native);
-    for (const url of ['https://adblock.turtlecute.org/pagead.js', 'https://adblock.turtlecute.org/widget/ads.js',
-      'https://cdn.example/pagead.js?probe=1', 'https://cdn.example/widget/ads.js']) {
-      assert.equal(check(url, 'script', 'https://adblock.turtlecute.org/'), true, url);
-      assert.equal(check(url, 'script', 'https://unrelated.example/'), false, `Source domain: ${url}`);
-      assert.equal(check(url, 'image', 'https://adblock.turtlecute.org/'), false, `Resource type: ${url}`);
+    for (const source of ['https://adblock.turtlecute.org/', 'https://adblocktester.pages.dev/']) {
+      for (const url of ['https://adblock.turtlecute.org/pagead.js', 'https://adblock.turtlecute.org/widget/ads.js',
+        ...['ads', 'pagead', 'advertisement', 'analytics'].flatMap(name => [
+          new URL(`${name}.js`, source).href, new URL(`bait/${name}.js?v=2`, source).href,
+        ]),
+        'https://cdn.example/pagead.js?probe=1', 'https://cdn.example/widget/ads.js']) {
+        assert.equal(check(url, 'script', source), true, `${url} from ${source}`);
+        assert.equal(check(url, 'script', 'https://unrelated.example/'), false, `Source domain: ${url}`);
+        assert.equal(check(url, 'image', source), false, `Resource type: ${url}`);
+      }
+      assert.equal(check(new URL('app.js', source).href, 'script', source), false);
+      for (const path of ['/my-analytics.js', '/analytics.json', '/analytics.js/module.js', '/article?file=analytics.js']) {
+        assert.equal(check(new URL(path, source).href, 'script', source), false, path);
+      }
     }
-    assert.equal(check('https://adblock.turtlecute.org/app.js', 'script', 'https://adblock.turtlecute.org/'), false);
+    for (const name of ['ads', 'pagead', 'advertisement', 'analytics']) {
+      const url = `https://adblocktester.pages.dev/${name}.js?probe=1`;
+      assert.equal(check(url, 'script', 'https://adblocktester.pages.dev/'), true, url);
+      assert.equal(check(url, 'script', 'https://adblocktester.pages.dev.unrelated.test/'), false);
+    }
   });
 
   test(`reported hosts and paths block through the session bridge with ${native ? 'Rust' : 'Ghostery'}`, {

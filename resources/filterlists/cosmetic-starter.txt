@@ -12,3 +12,9 @@
 ! User-reported static and dynamic cosmetic probes.
 adblock.turtlecute.org##.adbox.banner_ads.adsbox
 adblock.turtlecute.org##.textads
+
+! Adblock Tester static/dynamic bait elements.
+adblocktester.pages.dev##.adsbox
+adblocktester.pages.dev##.adsbygoogle
+adblocktester.pages.dev##.google-ad
+adblocktester.pages.dev###ad-container
