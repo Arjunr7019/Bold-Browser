@@ -405,7 +405,8 @@ function broadcastToProfileWindows(profile, channel, payload) {
   }
 }
 
-function refreshPageProtectionsForProfile(profile) {
+async function refreshPageProtectionsForProfile(profile) {
+  const pending = [];
   for (const entry of windows.values()) {
     if (entry.profile !== profile) continue;
     for (const tab of entry.tabManager.tabs.values()) {
@@ -414,8 +415,10 @@ function refreshPageProtectionsForProfile(profile) {
         tab.view.webContents.send('facebook:refreshProtection');
       }
       entry.tabManager.applyFacebookFiltering(tab);
+      pending.push(entry.tabManager.refreshCosmeticFiltering(tab));
     }
   }
+  await Promise.all(pending);
 }
 
 function registerIpcHandlers() {
@@ -478,14 +481,14 @@ function registerIpcHandlers() {
     if (!entry) return;
     entry.adblock.setEnabled(enabled);
     entry.profile.settings.set('adBlockEnabled', Boolean(enabled));
-    refreshPageProtectionsForProfile(entry.profile);
+    return refreshPageProtectionsForProfile(entry.profile);
   });
   ipcMain.handle('adblock:setSiteEnabled', (e, host, enabled) => {
     if (!isTrustedSender(e)) return;
     const entry = windowEntryFor(e);
     if (!entry) return;
     entry.adblock.setSiteEnabled(host, enabled);
-    refreshPageProtectionsForProfile(entry.profile);
+    return refreshPageProtectionsForProfile(entry.profile);
   });
   ipcMain.handle('adblock:updateLists', async (e) => {
     if (!isTrustedSender(e)) return { ok: false, error: 'untrusted_sender' };
@@ -515,9 +518,8 @@ function registerIpcHandlers() {
     if (!entry) return;
     entry.profile.settings.set(key, value);
     if (key === 'adBlockEnabled') entry.adblock.setEnabled(Boolean(value));
-    if (['adBlockEnabled', 'youtubeAdSkipEnabled', 'cosmeticFilteringEnabled'].includes(key)) {
-      refreshPageProtectionsForProfile(entry.profile);
-    }
+    const protectionRefresh = ['adBlockEnabled', 'youtubeAdSkipEnabled', 'cosmeticFilteringEnabled'].includes(key)
+      ? refreshPageProtectionsForProfile(entry.profile) : undefined;
     // Push the change to every window sharing this profile (e.g. the
     // toolbar's own theme needs to update live when changed from a
     // bold://settings tab, which is a different webContents entirely).
@@ -527,6 +529,7 @@ function registerIpcHandlers() {
         other.win.webContents.send('settings:update', { key, value });
       }
     }
+    return protectionRefresh;
   });
 
   // Permissions (Phase 14) — settings-page-only surface.

@@ -159,6 +159,7 @@ class TabManager {
 
   _wireEvents(tab) {
     const wc = tab.view.webContents;
+    tab._cosmeticCSS = { generation: 0, keys: new Set(), pending: new Set() };
     // History can alternate between dark search results and light websites.
     const pageBackgrounds = new Map();
     let backgroundTarget = backgroundKey(tab.url);
@@ -221,6 +222,10 @@ class TabManager {
       this._emit();
     });
     on('did-navigate', (_e, url) => {
+      // Styles belong to the committed document. Same-document navigation
+      // keeps them, while a new document invalidates even pending insertions.
+      tab._cosmeticCSS.generation++;
+      tab._cosmeticCSS.keys.clear();
       applyBackground(url); // Includes the final URL after server redirects.
       tab.url = url;
       if (url !== tab._errorPageUrl) tab.sessionUrl = url;
@@ -330,6 +335,49 @@ class TabManager {
     contents.executeJavaScriptInIsolatedWorld(1001, [{ code: facebookFilterScript(enabled) }]).catch(() => {});
   }
 
+  _insertCosmeticCSS(tab, css) {
+    const contents = tab.view.webContents;
+    const state = tab._cosmeticCSS;
+    if (!state || contents.isDestroyed()) return;
+    const generation = state.generation;
+    const pending = (async () => {
+      try {
+        const key = await contents.insertCSS(css);
+        if (contents.isDestroyed()) return;
+        if (tab._cosmeticCSS === state && state.generation === generation) {
+          state.keys.add(key);
+        } else {
+          // A setting change, navigation or view replacement overtook this
+          // insertion. Never let its late result leave an untracked style.
+          await contents.removeInsertedCSS(key);
+        }
+      } catch {
+        // Navigation and tab closure can invalidate either operation.
+      }
+    })();
+    state.pending.add(pending);
+    pending.then(() => state.pending.delete(pending));
+    return pending;
+  }
+
+  async refreshCosmeticFiltering(tab) {
+    const contents = tab.view.webContents;
+    const state = tab._cosmeticCSS;
+    if (!state || contents.isDestroyed()) return;
+    const generation = ++state.generation;
+    const keys = [...state.keys];
+    state.keys.clear();
+    await Promise.all([
+      ...state.pending,
+      ...keys.map(key => contents.removeInsertedCSS(key).catch(() => {})),
+    ]);
+    if (contents.isDestroyed() || tab._cosmeticCSS !== state || state.generation !== generation) return;
+    await Promise.all([
+      this._applyCosmeticFilters(tab),
+      this._applyBraveEngineCosmetics(tab, { injectScriptlets: false }),
+    ]);
+  }
+
   _applyCosmeticFilters(tab) {
     if (!this.cosmetic) return;
     let host;
@@ -343,10 +391,7 @@ class TabManager {
 
     const css = this.cosmetic.engine.cssForHost(host);
     if (css) {
-      tab.view.webContents.insertCSS(css).catch(() => {
-        // Best-effort — a failed injection (e.g. page already navigated
-        // away) should never crash tab handling.
-      });
+      return this._insertCosmeticCSS(tab, css);
     }
   }
 
@@ -364,7 +409,7 @@ class TabManager {
    * explicitly loaded via `useResources()` when the engine was built
    * (see FILTERS.md) — with no resources loaded, this will simply always
    * be empty, and only `hide_selectors` (CSS) has any effect. */
-  _applyBraveEngineCosmetics(tab) {
+  _applyBraveEngineCosmetics(tab, { injectScriptlets = true } = {}) {
     if (!this.brave) return;
     const engine = this.brave.get();
     if (!engine) return;
@@ -384,12 +429,11 @@ class TabManager {
     if (!resources) return;
 
     const css = braveEngine.cssFromHideSelectors(resources.hide_selectors);
-    if (css) {
-      tab.view.webContents.insertCSS(css).catch(() => {});
-    }
-    if (resources.injected_script && tab.view.webContents.getLastWebPreferences().javascript !== false) {
+    const inserted = css ? this._insertCosmeticCSS(tab, css) : undefined;
+    if (injectScriptlets && resources.injected_script && tab.view.webContents.getLastWebPreferences().javascript !== false) {
       tab.view.webContents.executeJavaScript(resources.injected_script, true).catch(() => {});
     }
+    return inserted;
   }
 
   activateTab(id) {
@@ -487,6 +531,7 @@ class TabManager {
 
   _disposeTab(tab) {
     const contents = tab.view.webContents;
+    tab._cosmeticCSS = null;
     for (const [event, listener] of tab._listeners) contents.removeListener(event, listener);
     tab._listeners = [];
     if (!contents.isDestroyed()) {
