@@ -159,6 +159,10 @@ class TabManager {
 
   _wireEvents(tab) {
     const wc = tab.view.webContents;
+    // Native history can revisit older error documents. Keep their destinations
+    // for this view's lifetime, while tracking which error is currently shown.
+    const errorPages = new Map();
+    tab._errorPageUrl = null;
     tab._cosmeticCSS = { generation: 0, keys: new Set(), pending: new Set() };
     // History can alternate between dark search results and light websites.
     const pageBackgrounds = new Map();
@@ -204,11 +208,12 @@ class TabManager {
     });
     on('did-stop-loading', () => {
       tab.loading = false;
-      tab.url = wc.getURL();
+      const documentUrl = wc.getURL();
+      if (!tab._errorPageUrl) tab.url = documentUrl;
       // Load completion must not whiten a dark page. Stopped loads restore
       // the committed document's color, rather than the cancelled destination.
-      if (tab.url && tab.url !== 'about:blank') applyBackground(tab.url);
-      if (this.profile.persistent && !isBoldUrl(tab.url)) {
+      if (documentUrl && documentUrl !== 'about:blank') applyBackground(documentUrl);
+      if (!tab._errorPageUrl && this.profile.persistent && !isBoldUrl(tab.url)) {
         this.profile.history.add(tab.url, tab.title);
       }
       this._emit();
@@ -227,22 +232,28 @@ class TabManager {
       tab._cosmeticCSS.generation++;
       tab._cosmeticCSS.keys.clear();
       applyBackground(url); // Includes the final URL after server redirects.
-      tab.url = url;
-      if (url !== tab._errorPageUrl) tab.sessionUrl = url;
+      tab._errorPageUrl = errorPages.has(url) ? url : null;
+      tab.url = errorPages.get(url) || url;
+      tab.sessionUrl = tab.url;
       this._emit();
     });
-    on('did-navigate-in-page', (_e, url) => {
-      tab.url = url;
-      if (url !== tab._errorPageUrl) tab.sessionUrl = url;
+    on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (isMainFrame === false) return;
+      tab.url = errorPages.get(url) || url;
+      tab.sessionUrl = tab.url;
       this._emit();
     });
     on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (errorCode === -3) return; // ERR_ABORTED — usually a cancelled/expected nav
       if (!isMainFrame) return;
+      if (errorPages.has(validatedURL)) return; // Do not recursively replace a failed error document.
       tab.loading = false;
-      const html = errorPageHtml(validatedURL, errorDescription, errorCode);
-      tab.sessionUrl = validatedURL || tab.sessionUrl;
+      const destination = validatedURL || tab.sessionUrl;
+      const html = errorPageHtml(destination, errorDescription, errorCode);
+      tab.url = destination;
+      tab.sessionUrl = destination;
       tab._errorPageUrl = 'data:text/html,' + encodeURIComponent(html);
+      errorPages.set(tab._errorPageUrl, destination);
       wc.loadURL(tab._errorPageUrl);
       this._emit();
     });
@@ -656,7 +667,12 @@ class TabManager {
 
   reload(id) {
     const tab = this.tabs.get(id);
-    if (tab) tab.view.webContents.reload();
+    if (!tab) return;
+    if (tab._errorPageUrl) {
+      tab.view.webContents.loadURL(tab.url);
+    } else {
+      tab.view.webContents.reload();
+    }
   }
 
   stop(id) {
