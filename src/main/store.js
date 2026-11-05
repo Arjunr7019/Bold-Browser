@@ -63,17 +63,29 @@ function saveStore(store, data, space) {
  * Incognito profiles never construct one of these (see profile.js).
  */
 class JsonStore {
-  constructor(filePath, defaults) {
+  constructor(filePath, defaults, validateSetting) {
     this.filePath = filePath;
     this.data = { ...defaults };
+    this._defaults = { ...defaults };
+    this._validateSetting = validateSetting;
     this._load();
   }
 
+  _validatedValue(key, value) {
+    if (typeof key !== 'string' || !Object.hasOwn(this._defaults, key) ||
+        typeof value !== typeof this._defaults[key]) throw new Error('Invalid setting key or type.');
+    return this._validateSetting ? this._validateSetting(key, value) : value;
+  }
+
   _load() {
-    const loaded = loadValidated(this, {}, data => isRecord(data) &&
-      Object.entries(data).every(([key, value]) => Object.hasOwn(this.data, key) &&
-        typeof value === typeof this.data[key]));
-    this.data = { ...this.data, ...loaded };
+    const loaded = loadValidated(this, {}, data => {
+      if (!isRecord(data)) return false;
+      try {
+        for (const [key, value] of Object.entries(data)) this._validatedValue(key, value);
+        return true;
+      } catch { return false; }
+    });
+    for (const [key, value] of Object.entries(loaded)) this.data[key] = this._validatedValue(key, value);
   }
 
   save() {
@@ -85,8 +97,14 @@ class JsonStore {
   }
 
   set(key, value) {
-    this.data[key] = value;
-    this.save();
+    const normalized = this._validatedValue(key, value);
+    const previous = this.data[key];
+    this.data[key] = normalized;
+    try { this.save(); } catch (error) {
+      this.data[key] = previous;
+      throw error;
+    }
+    return normalized;
   }
 }
 

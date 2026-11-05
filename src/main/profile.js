@@ -4,35 +4,11 @@ const path = require('path');
 const { session } = require('electron');
 const { JsonStore, HistoryStore, BookmarkStore, PermissionStore, ExtensionStore } = require('./store');
 const { ExtensionManager } = require('./extensions');
-
-// Defaults for every setting exposed on the Settings page (Phase 17).
-// Shared by both persistent and in-memory (incognito) profiles so the two
-// settings objects always expose the same shape.
-const DEFAULT_SETTINGS = {
-  // Ad blocking
-  adBlockEnabled: true,
-  cosmeticFilteringEnabled: true,
-  youtubeAdSkipEnabled: true, // experimental — see FILTERS.md
-  // Privacy / Security
-  httpsUpgrade: true,
-  thirdPartyCookiesBlocked: true,
-  javascriptEnabled: true,
-  // Search / General
-  searchEngineUrl: 'https://duckduckgo.com/?q=%s',
-  homepage: 'https://example.com',
-  startupBehavior: 'homepage', // 'homepage' | 'newtab' | 'continue'
-  // Appearance
-  theme: 'light',
-  // Downloads
-  downloadLocation: '', // '' = OS default (Electron app.getPath('downloads'))
-  askWhereToSaveDownloads: false,
-  // Advanced
-  hardwareAcceleration: true,
-};
+const { DEFAULT_SETTINGS, validateSetting } = require('./settings');
 
 // Safe before app readiness: loading settings must not create an Electron session.
 function loadProfileSettings(profileDir) {
-  return new JsonStore(path.join(profileDir, 'settings.json'), DEFAULT_SETTINGS);
+  return new JsonStore(path.join(profileDir, 'settings.json'), DEFAULT_SETTINGS, validateSetting);
 }
 
 /**
@@ -69,10 +45,12 @@ class BrowserProfile {
           this.data = { ...DEFAULT_SETTINGS };
         }
         get(k, fallback) {
-          return k in this.data ? this.data[k] : fallback;
+          return Object.hasOwn(this.data, k) ? this.data[k] : fallback;
         }
         set(k, v) {
-          this.data[k] = v;
+          const value = validateSetting(k, v);
+          this.data[k] = value;
+          return value;
         }
       })();
       this.history = { add() {}, all: () => [], clear() {} };

@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
 
 const { TabManager, DEFAULT_NEW_TAB_URL } = require('./tabManager');
 const { getNormalProfile, createIncognitoProfile, loadProfileSettings } = require('./profile');
+const { validateSetting, settingOrDefault } = require('./settings');
 const { SessionPersistence } = require('./sessionPersistence');
 const { CompatibleEngine } = require('./adblock/compatibleEngine');
 const { CosmeticFilterEngine } = require('./adblock/cosmeticEngine');
@@ -157,7 +158,7 @@ function createWindow({ incognito = false, show = true, restoredSession = null }
   const startupBehavior = profile.settings.get('startupBehavior', 'homepage');
   const initialSession = (!incognito && restoredSession?.tabs.length) ? restoredSession : {
     tabs: [{
-      url: startupBehavior === 'homepage' ? profile.settings.get('homepage', 'https://example.com') : DEFAULT_NEW_TAB_URL,
+      url: startupBehavior === 'homepage' ? settingOrDefault('homepage', profile.settings.get('homepage')) : DEFAULT_NEW_TAB_URL,
       pinned: false,
       muted: false,
     }],
@@ -512,11 +513,20 @@ function registerIpcHandlers() {
     const entry = windowEntryFor(e);
     return entry ? entry.profile.settings.data : {};
   });
-  ipcMain.handle('settings:set', (e, key, value) => {
-    if (!isTrustedSender(e)) return;
+  ipcMain.handle('settings:set', async (e, key, value) => {
+    if (!isTrustedSender(e)) return { ok: false, error: 'Open Settings from the browser to change this value.' };
     const entry = windowEntryFor(e);
-    if (!entry) return;
-    entry.profile.settings.set(key, value);
+    if (!entry) return { ok: false, error: 'This window is no longer available. Reopen Settings and try again.' };
+    try {
+      value = validateSetting(key, value);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    try {
+      entry.profile.settings.set(key, value);
+    } catch {
+      return { ok: false, error: 'Could not save this setting. Check that your profile folder is writable and try again.' };
+    }
     if (key === 'adBlockEnabled') entry.adblock.setEnabled(Boolean(value));
     const protectionRefresh = ['adBlockEnabled', 'youtubeAdSkipEnabled', 'cosmeticFilteringEnabled'].includes(key)
       ? refreshPageProtectionsForProfile(entry.profile) : undefined;
@@ -529,7 +539,8 @@ function registerIpcHandlers() {
         other.win.webContents.send('settings:update', { key, value });
       }
     }
-    return protectionRefresh;
+    await protectionRefresh;
+    return { ok: true, value };
   });
 
   // Permissions (Phase 14) — settings-page-only surface.

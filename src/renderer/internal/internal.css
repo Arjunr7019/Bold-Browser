@@ -10,6 +10,7 @@
   --text-nav: #333333;
   --text-muted: #666666;
   --accent: #6b46c1;
+  --error: #b42318;
 }
 
 html[data-theme="dark"] {
@@ -24,6 +25,7 @@ html[data-theme="dark"] {
   --text-nav: #d5d5d8;
   --text-muted: #a0a0a5;
   --accent: #9b7fe0;
+  --error: #ffb4ab;
 }
 
 * { box-sizing: border-box; }
@@ -101,6 +103,9 @@ button {
 button:hover { background: var(--bg-nav-active); }
 
 .hint { color: var(--text-muted); font-size: 12px; max-width: 480px; }
+
+.setting-error { color: var(--error); font-size: 13px; max-width: 480px; overflow-wrap: anywhere; }
+input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--error); }
 
 table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 12px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-light); }

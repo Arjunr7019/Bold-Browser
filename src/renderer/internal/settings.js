@@ -42,10 +42,42 @@ async function loadSettings() {
 }
 
 for (const [key, el] of Object.entries(fields)) {
-  const eventName = el.type === 'checkbox' ? 'change' : 'blur';
-  el.addEventListener(eventName, () => {
+  const errorEl = document.createElement('p');
+  errorEl.id = `${key}Error`;
+  errorEl.className = 'setting-error';
+  errorEl.setAttribute('role', 'alert');
+  errorEl.hidden = true;
+  el.closest('label').after(errorEl);
+  el.setAttribute('aria-describedby', [el.getAttribute('aria-describedby'), errorEl.id].filter(Boolean).join(' '));
+  const clearError = () => {
+    errorEl.hidden = true;
+    errorEl.textContent = '';
+    el.removeAttribute('aria-invalid');
+    el.setCustomValidity('');
+  };
+  el.addEventListener('input', clearError);
+  const eventName = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'blur';
+  let revision = 0;
+  el.addEventListener(eventName, async () => {
+    const currentRevision = ++revision;
     const value = el.type === 'checkbox' ? el.checked : el.value;
-    window.boldInternal.setSetting(key, value);
+    let result;
+    try {
+      result = await window.boldInternal.setSetting(key, value);
+    } catch {
+      result = { ok: false, error: 'Could not save this setting. Try again.' };
+    }
+    if (currentRevision !== revision || value !== (el.type === 'checkbox' ? el.checked : el.value)) return;
+    if (result?.ok) {
+      clearError();
+      if (el.type !== 'checkbox') el.value = result.value;
+    } else {
+      const message = result?.error || 'Could not save this setting. Try again.';
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+      el.setAttribute('aria-invalid', 'true');
+      el.setCustomValidity(message);
+    }
   });
 }
 

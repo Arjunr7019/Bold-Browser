@@ -4,6 +4,7 @@ const path = require('path');
 const { WebContentsView } = require('electron');
 const braveEngine = require('./adblock/braveEngine');
 const { internalPageBackground } = require('./internalPages');
+const { settingOrDefault } = require('./settings');
 const { isFacebookUrl, facebookFilterScript } = require('./sitescripts/facebookAdFilter');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
@@ -747,7 +748,7 @@ function normalizeUrlOrSearch(input, searchEngineUrl = 'https://duckduckgo.com/?
   }
   // Otherwise treat as a search query, using the user's configured
   // search engine (Settings -> Search). Falls back to a neutral default.
-  return searchEngineUrl.replace('%s', encodeURIComponent(trimmed));
+  return settingOrDefault('searchEngineUrl', searchEngineUrl).replaceAll('%s', encodeURIComponent(trimmed));
 }
 
 function errorPageHtml(url, description, code) {

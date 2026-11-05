@@ -24,8 +24,9 @@
     <section id="general" class="settings-section">
       <h2>General</h2>
       <label>Homepage
-        <input type="text" id="homepage" />
+        <input type="text" id="homepage" aria-describedby="homepageHint" />
       </label>
+      <p id="homepageHint" class="hint">Enter a website such as example.com, an HTTP or HTTPS URL, about:blank or a built-in page such as bold://settings.</p>
       <label>On startup
         <select id="startupBehavior">
           <option value="homepage">Open the homepage</option>
@@ -48,8 +49,9 @@
     <section id="search" class="settings-section hidden">
       <h2>Search</h2>
       <label>Default search engine URL (use %s for the query)
-        <input type="text" id="searchEngineUrl" />
+        <input type="text" id="searchEngineUrl" aria-describedby="searchEngineHint" />
       </label>
+      <p id="searchEngineHint" class="hint">Use an HTTP or HTTPS URL with %s where the search query belongs, such as https://duckduckgo.com/?q=%s.</p>
     </section>
 
     <section id="privacy" class="settings-section hidden">

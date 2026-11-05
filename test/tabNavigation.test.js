@@ -15,7 +15,24 @@ vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
   module: moduleFixture, __dirname: path.dirname(filename), console, URL,
   require: name => name === 'electron' ? {} : localRequire(name),
 }, { filename });
-const { TabManager } = moduleFixture.exports;
+const { TabManager, normalizeUrlOrSearch } = moduleFixture.exports;
+
+test('search encodes the query at every placeholder and falls back for corrupt templates', () => {
+  const query = 'cats & dogs / café';
+  const encoded = encodeURIComponent(query);
+  assert.equal(normalizeUrlOrSearch(query, 'https://search.test/%s?q=%s'), `https://search.test/${encoded}?q=${encoded}`);
+  assert.equal(normalizeUrlOrSearch(query, 'https://search.test?q=%s'), `https://search.test?q=${encoded}`);
+  for (const invalid of [null, {}, [], false, 42, 'https://search.test/', 'javascript:%s']) {
+    assert.equal(normalizeUrlOrSearch(query, invalid), `https://duckduckgo.com/?q=${encoded}`);
+    const f = fixture();
+    f.manager.profile.settings.get = () => invalid;
+    f.manager.navigate(f.tab.id, query);
+    assert.equal(f.loads.at(-1), `https://duckduckgo.com/?q=${encoded}`);
+  }
+  assert.equal(normalizeUrlOrSearch('example.com', {}), 'https://example.com');
+  assert.equal(normalizeUrlOrSearch('localhost:3000', {}), 'http://localhost:3000');
+  assert.equal(normalizeUrlOrSearch('bold://settings', {}), 'bold://settings');
+});
 
 function fixture({ persistent = true } = {}) {
   let documentUrl = 'https://fixture.test/';
