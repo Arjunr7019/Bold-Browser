@@ -31,7 +31,7 @@ class ExtensionManager {
   constructor(ses, store) {
     this.ses = ses;
     this.store = store;
-    this._loadedOnce = false;
+    this._loadPromise = null;
   }
 
   /** Electron's session-level extensions API, whichever form this
@@ -42,11 +42,14 @@ class ExtensionManager {
 
   /** Loads every entry the store has marked enabled. Safe to call more
    * than once (e.g. if multiple windows share the normal profile) — only
-   * actually loads extensions the first time. */
-  async loadPersisted() {
-    if (this._loadedOnce) return;
-    this._loadedOnce = true;
+   * actually loads extensions the first time. Every caller waits for the
+   * same completion, including callers arriving while loading is underway. */
+  loadPersisted() {
+    if (!this._loadPromise) this._loadPromise = this._loadPersisted();
+    return this._loadPromise;
+  }
 
+  async _loadPersisted() {
     for (const entry of this.store.all()) {
       if (!entry.enabled) continue;
       try {

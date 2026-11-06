@@ -180,9 +180,8 @@ function createWindow({ incognito = false, show = true, restoredSession = null }
   // Extensions only exist for the persistent normal profile — see
   // profile.js's note on why Incognito's profile.extensions is null
   // (Electron itself refuses to load extensions into an in-memory
-  // session). loadPersisted() is idempotent (guards its own
-  // "already loaded" flag), so calling it once per window that shares
-  // the normal profile singleton is harmless.
+  // session). loadPersisted() shares one completion promise across windows;
+  // extensions:list also waits for it before returning the initial state.
   if (profile.extensions) {
     profile.extensions.loadPersisted().catch((err) => {
       console.error('[extensions] loadPersisted failed:', err);
@@ -589,10 +588,12 @@ function registerIpcHandlers() {
   // internalPages.js); the toolbar's puzzle-piece menu and per-icon
   // buttons use these same channels. See EXTENSIONS.md for what this
   // does and doesn't support.
-  ipcMain.handle('extensions:list', (e) => {
+  ipcMain.handle('extensions:list', async (e) => {
     const entry = windowEntryFor(e);
-    if (!entry) return [];
-    return entry.profile.extensions ? entry.profile.extensions.list() : [];
+    const extensions = entry?.profile.extensions;
+    if (!extensions) return [];
+    await extensions.loadPersisted();
+    return extensions.list();
   });
 
   ipcMain.handle('extensions:addUnpacked', async (e) => {
