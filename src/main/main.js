@@ -322,13 +322,20 @@ function openExtensionPopupWindow(profile, popupUrl, parentWin) {
 }
 
 function handleShortcut(win, tabManager, event, input) {
-  if (input.type !== 'keyDown' || input.alt) return;
+  if (input.type !== 'keyDown') return;
 
   const key = input.key.toLowerCase();
   const ctrlOrCmd = input.control || input.meta;
   const active = tabManager.activeTab();
   let action;
-  if (key === 'f12' && !ctrlOrCmd && !input.shift) {
+  if (input.alt) {
+    if (ctrlOrCmd) return;
+    if (!input.shift && ['arrowleft', 'arrowright'].includes(key)) {
+      action = () => { if (active) tabManager.pageAction(active.id, key === 'arrowleft' ? 'back' : 'forward'); };
+    } else if (input.shift && key === 'r') {
+      action = () => { if (active) tabManager.pageAction(active.id, 'reader'); };
+    }
+  } else if (key === 'f12' && !ctrlOrCmd && !input.shift) {
     action = () => { if (active) tabManager.toggleDevTools(active.id); };
   } else if (!ctrlOrCmd) {
     return;
@@ -347,6 +354,8 @@ function handleShortcut(win, tabManager, event, input) {
     };
   } else if (key === 'r') {
     action = () => { if (active) tabManager.reload(active.id); };
+  } else if (!input.shift && ['s', 'p', 'u'].includes(key)) {
+    action = () => { if (active) tabManager.pageAction(active.id, { s: 'save', p: 'print', u: 'source' }[key]); };
   } else if (key === ',') {
     action = () => tabManager.createTab('bold://settings');
   } else if (key === 'tab' && input.shift) {

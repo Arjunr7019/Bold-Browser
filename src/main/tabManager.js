@@ -5,6 +5,7 @@ const { WebContentsView } = require('electron');
 const braveEngine = require('./adblock/braveEngine');
 const { internalPageBackground } = require('./internalPages');
 const { settingOrDefault } = require('./settings');
+const { buildPageContextMenu, runPageAction } = require('./pageContextMenu');
 const { isFacebookUrl, facebookFilterScript } = require('./sitescripts/facebookAdFilter');
 
 const TOOLBAR_HEIGHT = 76; // px reserved at the top of the window for chrome (renderer/index.html)
@@ -182,6 +183,11 @@ class TabManager {
     // Every view, including internal/website replacements, shares its
     // window's shortcuts. Disposal removes this listener with the others.
     if (this.onBeforeInput) on('before-input-event', this.onBeforeInput);
+
+    on('context-menu', (_event, params) => {
+      if (this.win.isDestroyed() || wc.isDestroyed()) return;
+      buildPageContextMenu(this, tab, wc, params).popup({ window: this.win });
+    });
 
     on('ipc-message', (event, channel, message) => {
       if (channel !== 'page:background' || event.senderFrame !== wc.mainFrame ||
@@ -679,6 +685,10 @@ class TabManager {
   stop(id) {
     const tab = this.tabs.get(id);
     if (tab) tab.view.webContents.stop();
+  }
+
+  pageAction(id, action) {
+    return runPageAction(this, this.tabs.get(id), action);
   }
 
   /** Opens/closes DevTools for a tab, detached (its own window) so it
