@@ -116,6 +116,22 @@ app.whenReady().then(async () => {
     await press(page, 'I', [command, 'shift']);
     assert.deepEqual(devtools, [original.id, original.id]);
 
+    // Page menu accelerators share the native page/toolbar shortcut handler.
+    // The context-menu smoke exercises the actual actions; intercept here to
+    // verify routing without opening save/print dialogs or additional tabs.
+    const pageActions = [];
+    const originalPageAction = manager.pageAction;
+    manager.pageAction = (id, action) => pageActions.push({ id, action });
+    await press(page, 'S');
+    await press(win.webContents, 'P');
+    await press(page, 'U');
+    await press(page, 'Left', ['alt']);
+    await press(page, 'Right', ['alt']);
+    await press(page, 'R', ['alt', 'shift']);
+    assert.deepEqual(pageActions, ['save', 'print', 'source', 'back', 'forward', 'reader']
+      .map(action => ({ id: original.id, action })));
+    manager.pageAction = originalPageAction;
+
     await press(page, ',');
     await until(() => manager.order.length === 3, 'Settings shortcut did not create a tab');
     await settled(manager);
