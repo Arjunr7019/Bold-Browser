@@ -11,6 +11,10 @@ import { promisify } from 'node:util';
 
 const profile = await mkdtemp(join(tmpdir(), 'bold-tauri-smoke-'));
 const requests = [];
+const probeFixture = createServer((request, response) => {
+  requests.push(request.url);
+  response.writeHead(204).end();
+});
 const fixture = createServer((request, response) => {
   requests.push(request.url);
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -20,11 +24,20 @@ const fixture = createServer((request, response) => {
     return;
   }
   if (request.url === '/filtered') {
+    const probeOrigin = `http://127.0.0.1:${probeFixture.address().port}`;
     response.end(`<!doctype html><title>Filter fixture</title><div class="fixture-ad">Ad</div>
       <script src="/bold-block-fixture.js"></script><script src="/bold-allow-fixture.js"></script>
-      <script>setInterval(() => {
-        if (getComputedStyle(document.querySelector('.fixture-ad')).display === 'none') document.title = 'Cosmetic hidden';
-      }, 100);</script>`);
+      <script>
+        Promise.allSettled(['/blocked-probe', '/allowed-probe'].map((path) =>
+          fetch('${probeOrigin}' + path, { method: 'HEAD', mode: 'no-cors' })
+        )).then((results) => {
+          setInterval(() => {
+            if (getComputedStyle(document.querySelector('.fixture-ad')).display === 'none') {
+              document.title = 'Cosmetic hidden, probes ' + results.map(({ status }) => status).join(', ');
+            }
+          }, 100);
+        });
+      </script>`);
     return;
   }
   if (request.url === '/download') {
@@ -116,9 +129,11 @@ async function connect(target) {
 
 try {
   fixture.listen(0, '127.0.0.1');
+  probeFixture.listen(0, '127.0.0.1');
   portProbe.listen(0, '127.0.0.1');
-  await Promise.all([once(fixture, 'listening'), once(portProbe, 'listening')]);
+  await Promise.all([once(fixture, 'listening'), once(probeFixture, 'listening'), once(portProbe, 'listening')]);
   const origin = `http://127.0.0.1:${fixture.address().port}`;
+  const probeOrigin = `http://127.0.0.1:${probeFixture.address().port}`;
   const debugPort = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
   await mkdir(profile, { recursive: true });
@@ -127,7 +142,7 @@ try {
   }));
   const filler = Array.from({ length: 100 }, (_, index) => `||unused${index}.example^`).join('\n');
   await writeFile(join(profile, 'filters.json'), JSON.stringify([
-    `[Adblock Plus 2.0]\n|${origin}/bold-block-fixture.js|$script\n##.fixture-ad\n${filler}`,
+    `[Adblock Plus 2.0]\n|${origin}/bold-block-fixture.js|$script\n|${probeOrigin}/blocked-probe|$xmlhttprequest\n##.fixture-ad\n${filler}`,
     `[Adblock Plus 2.0]\n${filler}`,
   ]));
   const extensionFolder = join(profile, 'test-extension');
@@ -213,11 +228,20 @@ try {
 
   const filtered = await action('tabs:new', { url: `${origin}/filtered` });
   await until(() => requests.includes('/bold-allow-fixture.js'), 'the allowed script');
-  await until(async () => (await active())?.title === 'Cosmetic hidden', 'the cosmetic rule');
+  const filterResult = await until(async () => {
+    const title = (await active())?.title;
+    return title?.startsWith('Cosmetic hidden, probes ') && title;
+  }, 'cosmetic filtering and cross-origin probe results');
+  assert.equal(filterResult, 'Cosmetic hidden, probes rejected, fulfilled');
   assert.ok(!requests.includes('/bold-block-fixture.js'));
-  assert.equal((await action('adblock:state')).blockedOnSite, 1);
+  assert.ok(!requests.includes('/blocked-probe'));
+  assert.ok(requests.includes('/allowed-probe'));
+  assert.equal((await action('adblock:state')).blockedOnSite, 2);
   await action('adblock:site', { host: '127.0.0.1', enabled: false });
-  await until(() => requests.includes('/bold-block-fixture.js'), 'Shields being disabled for the site');
+  await until(
+    () => requests.includes('/bold-block-fixture.js') && requests.includes('/blocked-probe'),
+    'the script and probe loading with Shields disabled',
+  );
   assert.equal((await active()).id, filtered.id);
 
   await action('nav:navigate', { id: filtered.id, url: `${origin}/download` });
@@ -286,5 +310,6 @@ try {
     await exited;
   }
   fixture.close();
+  probeFixture.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 }

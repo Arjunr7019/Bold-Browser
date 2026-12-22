@@ -476,11 +476,32 @@ fn install_filters(
                         &method,
                     )
                 {
+                    // Fetch rejects redirects to non-HTTP(S) URLs. An HTTP error alone
+                    // resolves as an opaque response for a cross-origin no-CORS request.
+                    let (status, reason, headers) = if !blocked_host
+                        && matches!(
+                            kind,
+                            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
+                                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+                        )
+                    {
+                        (
+                            307,
+                            w!("Temporary Redirect"),
+                            w!("Cache-Control: no-store\r\nContent-Length: 0\r\nLocation: about:blank"),
+                        )
+                    } else {
+                        (
+                            403,
+                            w!("Blocked"),
+                            w!("Cache-Control: no-store\r\nContent-Length: 0"),
+                        )
+                    };
                     let response = environment.CreateWebResourceResponse(
                         None::<&IStream>,
-                        403,
-                        w!("Blocked"),
-                        w!("Cache-Control: no-store\r\nContent-Length: 0"),
+                        status,
+                        reason,
+                        headers,
                     )?;
                     args.SetResponse(&response)?;
                 }

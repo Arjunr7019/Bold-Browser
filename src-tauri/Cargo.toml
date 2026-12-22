@@ -1,6 +1,6 @@
 [package]
 name = "bold-browser"
-version = "1.2.1"
+version = "2.0.1"
 edition = "2024"
 build = "build.rs"
 
@@ -11,7 +11,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
