@@ -12,7 +12,7 @@ async function render() {
   const rows = [
     ['Version', info.appVersion],
     ['Tauri', info.tauriVersion],
-    ['Microsoft Edge WebView2', info.webViewVersion],
+    [info.webView, info.webViewVersion],
     ['OS', info.platform + ' ' + info.arch],
   ];
   for (const [label, value] of rows) {

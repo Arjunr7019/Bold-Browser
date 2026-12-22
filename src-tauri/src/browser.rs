@@ -17,11 +17,12 @@ use tauri::{
 };
 use url::Url;
 
+#[cfg(windows)]
+use crate::{extensions, web_engine::PermissionRequest};
 use crate::{
-    extensions,
     filters::{self, Filters},
     model::{self, BLANK, NEW_TAB, Page, Profile, SavedTab, SavedWindow},
-    webview2::{self, PermissionRequest},
+    web_engine,
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -35,6 +36,8 @@ struct Tab {
     index: usize,
     pinned: bool,
     muted: bool,
+    #[cfg(not(windows))]
+    javascript: bool,
     loading: bool,
     pending: bool,
     error: Option<String>,
@@ -150,6 +153,7 @@ struct Browser {
     directory: PathBuf,
     session_path: PathBuf,
     filters: Filters,
+    #[cfg(any(windows, target_os = "linux"))]
     hardware_acceleration: bool,
     tab_actions: tokio::sync::Mutex<()>,
 }
@@ -208,12 +212,43 @@ fn tabs_updated(app: &AppHandle, window: &str) {
 }
 
 fn app_url(url: &Url) -> bool {
-    url.scheme() == "http"
-        && url.host_str() == Some("tauri.localhost")
+    let origin = if cfg!(windows) {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    url.scheme() == origin.0
+        && url.host_str() == Some(origin.1)
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
         && matches!(url.path(), "/" | "/index.html")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_url;
+    use url::Url;
+
+    #[test]
+    fn toolbar_commands_require_the_platforms_bundled_page() {
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        assert!(app_url(
+            &Url::parse(&format!("{origin}/index.html?theme=dark")).unwrap()
+        ));
+        for url in [
+            format!("{origin}/internal/settings.html"),
+            format!("{origin}.example.com/"),
+            "http://localhost/index.html".into(),
+            "https://tauri.localhost/index.html".into(),
+        ] {
+            assert!(!app_url(&Url::parse(&url).unwrap()), "{url}");
+        }
+    }
 }
 
 fn layout(app: &AppHandle, label: &str, focus: bool) -> tauri::Result<()> {
@@ -308,7 +343,8 @@ fn create_window(app: &AppHandle, private: bool, saved: Option<SavedWindow>) -> 
             let _ = layout(&window_app, &window_label, false);
         }
         WindowEvent::Destroyed => {
-            webview2::cancel_permissions(&window_app, &window_label, None);
+            #[cfg(windows)]
+            web_engine::cancel_permissions(&window_app, &window_label, None);
             let browser = window_app.state::<Browser>();
             let mut data = browser.lock();
             if !data.exiting {
@@ -348,7 +384,10 @@ fn create_window(app: &AppHandle, private: bool, saved: Option<SavedWindow>) -> 
                 size,
             )
             .map_err(string)?;
-        webview2::install_chrome(&chrome, app.clone(), label.clone()).map_err(string)?;
+        #[cfg(windows)]
+        web_engine::install_chrome(&chrome, app.clone(), label.clone()).map_err(string)?;
+        #[cfg(not(windows))]
+        let _ = chrome;
 
         let hidden_test =
             cfg!(debug_assertions) && std::env::var_os("BOLD_BROWSER_HIDDEN_TEST").is_some();
@@ -414,6 +453,8 @@ fn add_tab(app: &AppHandle, label: &str, saved: SavedTab, activate: bool) -> Res
             index: 0,
             pinned: saved.pinned,
             muted: saved.muted,
+            #[cfg(not(windows))]
+            javascript: true,
             loading: false,
             pending: false,
             error: None,
@@ -449,8 +490,9 @@ fn activate_tab(app: &AppHandle, label: &str, id: u64) -> Result<()> {
         entry.active = id;
         (previous, site, url, was_fullscreen, error)
     };
+    #[cfg(windows)]
     if previous != id {
-        webview2::cancel_permissions(app, label, Some(previous));
+        web_engine::cancel_permissions(app, label, Some(previous));
     }
     if was_fullscreen {
         if let Some(window) = app.get_window(label) {
@@ -501,7 +543,8 @@ fn close_tab(app: &AppHandle, label: &str, id: u64) -> Result<()> {
         };
         (removed.label, next, exit_fullscreen)
     };
-    webview2::cancel_permissions(app, label, Some(id));
+    #[cfg(windows)]
+    web_engine::cancel_permissions(app, label, Some(id));
     if let Some(view) = app.get_webview(&site) {
         view.close().map_err(string)?;
     }
@@ -533,7 +576,7 @@ fn site_builder(
     id: Option<u64>,
 ) -> Result<WebviewBuilder<tauri::Wry>> {
     let browser = app.state::<Browser>();
-    let (private, folder, script) = {
+    let (private, folder, script, javascript) = {
         let data = browser.lock();
         let entry = data.windows.get(label).ok_or("This window has closed.")?;
         let folder = entry
@@ -546,17 +589,31 @@ fn site_builder(
             entry.private.is_some(),
             folder,
             filters::document_start(profile),
+            profile.settings.flag("javascriptEnabled"),
         )
     };
     let mut builder =
         WebviewBuilder::new(view_label, WebviewUrl::External(Url::parse(BLANK).unwrap()))
             .data_directory(folder)
             .incognito(private)
-            .browser_extensions_enabled(!private)
             .focused(false)
             .on_navigation(|url| url.as_str() == BLANK || model::web_url(url.as_str()).is_some());
-    if !browser.hardware_acceleration {
-        builder = builder.additional_browser_args("--disable-gpu");
+    #[cfg(windows)]
+    {
+        let _ = javascript;
+        builder = builder.browser_extensions_enabled(!private);
+        if !browser.hardware_acceleration {
+            builder = builder.additional_browser_args("--disable-gpu");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if !javascript {
+            builder = builder.disable_javascript();
+        }
+        if let Some(id) = id {
+            builder = web_engine::site_events(builder, app.clone(), label.to_owned(), id);
+        }
     }
     if id.is_some() && !script.is_empty() {
         builder = builder.initialization_script(script);
@@ -588,8 +645,9 @@ fn site_builder(
 
 fn load(app: &AppHandle, label: &str, id: u64, url: Url, reload: bool) -> Result<()> {
     let browser = app.state::<Browser>();
-    webview2::cancel_permissions(app, label, Some(id));
-    let (site, muted, javascript) = {
+    #[cfg(windows)]
+    web_engine::cancel_permissions(app, label, Some(id));
+    let (site, muted, javascript, script_changed) = {
         let mut data = browser.lock();
         let javascript = data.profile(label)?.settings.flag("javascriptEnabled");
         let tab = data
@@ -597,21 +655,28 @@ fn load(app: &AppHandle, label: &str, id: u64, url: Url, reload: bool) -> Result
             .get_mut(label)
             .and_then(|entry| entry.tab_mut(id))
             .ok_or("This tab has closed.")?;
+        #[cfg(not(windows))]
+        let script_changed = std::mem::replace(&mut tab.javascript, javascript) != javascript;
+        #[cfg(windows)]
+        let script_changed = false;
         tab.error = None;
         tab.loading = model::internal_page(&url).is_none();
         tab.pending = tab.loading;
         if !reload {
             tab.title = String::new();
         }
-        (tab.label.clone(), tab.muted, javascript)
+        (tab.label.clone(), tab.muted, javascript, script_changed)
     };
     let result = (|| {
+        if script_changed && let Some(view) = app.get_webview(&site) {
+            view.close().map_err(string)?;
+        }
         if model::internal_page(&url).is_some() {
             if let Some(view) = app.get_webview(&site) {
-                webview2::stop(&view).map_err(string)?;
+                web_engine::stop(&view).map_err(string)?;
             }
         } else if let Some(view) = app.get_webview(&site) {
-            webview2::navigate(&view, url, reload, javascript).map_err(string)?;
+            web_engine::navigate(&view, url, reload, javascript).map_err(string)?;
         } else {
             let window = app.get_window(label).ok_or("This window has closed.")?;
             let view = window
@@ -621,8 +686,23 @@ fn load(app: &AppHandle, label: &str, id: u64, url: Url, reload: bool) -> Result
                     LogicalSize::new(1, 1),
                 )
                 .map_err(string)?;
-            webview2::install_site(&view, app.clone(), label.into(), id, url, muted, javascript)
+            #[cfg(windows)]
+            web_engine::install_site(&view, app.clone(), label.into(), id, url, muted, javascript)
                 .map_err(string)?;
+            #[cfg(not(windows))]
+            {
+                #[cfg(target_os = "linux")]
+                web_engine::install_site(
+                    &view,
+                    app.clone(),
+                    label.into(),
+                    id,
+                    browser.hardware_acceleration,
+                )
+                .map_err(string)?;
+                web_engine::mute(&view, muted).map_err(string)?;
+                web_engine::navigate(&view, url, false, javascript).map_err(string)?;
+            }
         }
         Ok::<_, String>(())
     })();
@@ -726,6 +806,7 @@ pub fn navigation_started(
     redirect: bool,
 ) -> Option<Url> {
     let browser = app.state::<Browser>();
+    #[cfg(windows)]
     let upgraded = {
         let data = browser.lock();
         let profile = data.profile(label).ok()?;
@@ -735,6 +816,8 @@ pub fn navigation_started(
             .then(|| model::https_upgrade(&url))
             .flatten()
     };
+    #[cfg(not(windows))]
+    let upgraded: Option<Url> = None;
     {
         let mut data = browser.lock();
         let tab = data.windows.get_mut(label)?.tab_mut(id)?;
@@ -747,7 +830,8 @@ pub fn navigation_started(
         tab.loading = true;
         tab.error = None;
     }
-    webview2::cancel_permissions(app, label, Some(id));
+    #[cfg(windows)]
+    web_engine::cancel_permissions(app, label, Some(id));
     tabs_updated(app, label);
     upgraded
 }
@@ -793,6 +877,21 @@ pub fn location_changed(
     save_session(app);
 }
 
+#[cfg(not(windows))]
+pub fn webkit_loaded(app: &AppHandle, label: &str, id: u64, url: Url, title: String) {
+    let browser = app.state::<Browser>();
+    let should_update = browser
+        .lock()
+        .windows
+        .get(label)
+        .and_then(|window| window.tab(id))
+        .is_some_and(|tab| tab.error.is_none());
+    if should_update {
+        location_changed(app, label, id, url, title, false);
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 pub fn title_changed(app: &AppHandle, label: &str, id: u64, title: String) {
     if let Some(tab) = app
         .state::<Browser>()
@@ -837,6 +936,7 @@ pub fn current_url(app: &AppHandle, label: &str, id: u64) -> Option<Url> {
     )
 }
 
+#[cfg(windows)]
 pub fn filter_request(
     app: &AppHandle,
     label: &str,
@@ -894,9 +994,9 @@ fn refresh_protection(app: &AppHandle, label: &str, id: u64) {
             return;
         }
         let identifiers = if cosmetic {
-            webview2::cosmetic_identifiers(&view).await
+            web_engine::cosmetic_identifiers(&view).await
         } else {
-            webview2::CosmeticIdentifiers::default()
+            filters::CosmeticIdentifiers::default()
         };
         let script = {
             let data = browser.lock();
@@ -924,6 +1024,7 @@ fn refresh_protection(app: &AppHandle, label: &str, id: u64) {
     });
 }
 
+#[cfg(windows)]
 pub fn permission_request(
     app: &AppHandle,
     label: &str,
@@ -944,10 +1045,12 @@ pub fn permission_request(
         .map(|entry| entry.decision == "granted")
 }
 
+#[cfg(windows)]
 pub fn show_permission(app: &AppHandle, label: &str, request: &PermissionRequest) {
     emit(app, label, "permission-request", request);
 }
 
+#[cfg(windows)]
 pub fn dismiss_permission(app: &AppHandle, label: &str, id: u64) {
     emit(app, label, "permission-cancelled", id);
 }
@@ -1019,6 +1122,7 @@ pub fn download_settings(app: &AppHandle, label: &str) -> Result<(PathBuf, bool)
     Ok((folder, settings.flag("askWhereToSaveDownloads")))
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 pub fn fullscreen(app: &AppHandle, label: &str, tab: u64, enabled: bool) {
     let browser = app.state::<Browser>();
     {
@@ -1117,7 +1221,7 @@ fn perform_shortcut(app: &AppHandle, label: &str, action: &str) -> Result<()> {
         }
         "devtools" => {
             if let Some(view) = view_for(app, label, active) {
-                webview2::devtools(&view).map_err(string)?;
+                web_engine::devtools(&view).map_err(string)?;
             }
         }
         "bookmark" => {
@@ -1258,7 +1362,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
             if action == "tabs:mute"
                 && let Some(view) = view_for(app, label, id)
             {
-                webview2::mute(&view, enabled).map_err(string)?;
+                web_engine::mute(&view, enabled).map_err(string)?;
             }
             tabs_updated(app, label);
             save_session(app);
@@ -1277,7 +1381,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
             let id = num(args, "id")?;
             if let Some(view) = view_for(app, label, id) {
                 if action == "nav:stop" {
-                    webview2::stop(&view).map_err(string)?;
+                    web_engine::stop(&view).map_err(string)?;
                     if let Some(tab) = browser
                         .lock()
                         .windows
@@ -1289,7 +1393,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
                     }
                     tabs_updated(app, label);
                 } else {
-                    webview2::devtools(&view).map_err(string)?;
+                    web_engine::devtools(&view).map_err(string)?;
                 }
             }
         }
@@ -1358,6 +1462,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
                 .unwrap_or_default();
             return Ok(json!({
                 "enabled": profile.settings.flag("adBlockEnabled"), "engine": "adblock-rust", "host": host,
+                "networkFiltering": cfg!(windows),
                 "siteEnabled": profile.site_enabled(host), "blockedOnSite": profile.blocked.get(host).copied().unwrap_or(0),
                 "totalBlocked": profile.blocked.values().sum::<u64>()
             }));
@@ -1415,6 +1520,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
                 })
                 .map_err(string)?;
         }
+        #[cfg(windows)]
         "permissions:respond" => {
             let decision = text(args, "decision")?;
             if !matches!(decision, "allow" | "block" | "granted" | "denied") {
@@ -1422,7 +1528,7 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
             }
             let allowed = matches!(decision, "allow" | "granted");
             let id = num(args, "id")?;
-            if let Some(request) = webview2::respond_permission(app, label, id, allowed).await?
+            if let Some(request) = web_engine::respond_permission(app, label, id, allowed).await?
                 && flag(args, "remember")?
             {
                 let key = format!("{}|{}", request.origin, request.permission);
@@ -1454,40 +1560,72 @@ async fn dispatch(app: &AppHandle, window: &Window, action: &str, args: &Value) 
             let cache = args["cache"].as_bool().unwrap_or(false);
             let cookies = args["cookies"].as_bool().unwrap_or(false);
             if cache || cookies {
-                webview2::clear_data(&profile_view(app, label)?, cache, cookies).await?;
+                #[cfg(windows)]
+                let views = [profile_view(app, label)?];
+                #[cfg(not(windows))]
+                let views = {
+                    let private_tabs = {
+                        let data = browser.lock();
+                        let window = data.windows.get(label).ok_or("This window has closed.")?;
+                        window.private.as_ref().map(|_| {
+                            window
+                                .tabs
+                                .iter()
+                                .filter_map(|tab| app.get_webview(&tab.label))
+                                .collect::<Vec<_>>()
+                        })
+                    };
+                    match private_tabs {
+                        Some(views) => views,
+                        None => vec![profile_view(app, label)?],
+                    }
+                };
+                for view in views {
+                    web_engine::clear_data(&view, cache, cookies).await?;
+                }
             }
             return Ok(json!({ "ok": true }));
         }
         "extensions:list" | "extensions:add" | "extensions:enable" | "extensions:remove"
         | "extensions:popup" => {
-            if browser
-                .lock()
-                .windows
-                .get(label)
-                .ok_or("This window has closed.")?
-                .private
-                .is_some()
+            #[cfg(not(windows))]
+            return Ok(if action == "extensions:list" {
+                json!([])
+            } else {
+                json!({ "ok": false, "error": "Unpacked extensions are available on Windows." })
+            });
+            #[cfg(windows)]
             {
-                return Ok(if action == "extensions:list" {
-                    json!([])
-                } else {
-                    json!({ "ok": false, "error": "Extensions are disabled in private windows." })
-                });
+                if browser
+                    .lock()
+                    .windows
+                    .get(label)
+                    .ok_or("This window has closed.")?
+                    .private
+                    .is_some()
+                {
+                    return Ok(if action == "extensions:list" {
+                        json!([])
+                    } else {
+                        json!({ "ok": false, "error": "Extensions are disabled in private windows." })
+                    });
+                }
+                return extensions::command(
+                    app,
+                    label,
+                    action,
+                    args,
+                    &browser.directory,
+                    browser.hardware_acceleration,
+                )
+                .await;
             }
-            return extensions::command(
-                app,
-                label,
-                action,
-                args,
-                &browser.directory,
-                browser.hardware_acceleration,
-            )
-            .await;
         }
         "app:info" => {
             return Ok(json!({
                 "appVersion": env!("CARGO_PKG_VERSION"), "tauriVersion": tauri::VERSION,
-                "webViewVersion": webview2::version(), "platform": std::env::consts::OS, "arch": std::env::consts::ARCH
+                "webView": web_engine::NAME, "webViewVersion": web_engine::version(),
+                "extensionsSupported": cfg!(windows), "platform": std::env::consts::OS, "arch": std::env::consts::ARCH
             }));
         }
         _ => return Err("Unknown browser action.".into()),
@@ -1560,6 +1698,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![browser])
         .setup(|application| {
             let app = application.handle().clone();
+            #[cfg(not(windows))]
+            web_engine::install_menu(&app)?;
             let override_dir = std::env::var_os("BOLD_BROWSER_DATA_DIR")
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute());
@@ -1594,6 +1734,7 @@ pub fn run() {
             } else {
                 Vec::new()
             };
+            #[cfg(any(windows, target_os = "linux"))]
             let hardware_acceleration = profile.settings.flag("hardwareAcceleration");
             app.manage(Browser {
                 data: Mutex::new(Data {
@@ -1606,6 +1747,7 @@ pub fn run() {
                 filters: Filters::new(directory.join("filters.json")),
                 directory,
                 session_path,
+                #[cfg(any(windows, target_os = "linux"))]
                 hardware_acceleration,
                 tab_actions: tokio::sync::Mutex::new(()),
             });

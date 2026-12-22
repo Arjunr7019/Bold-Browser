@@ -72,7 +72,7 @@
 
     <section id="adblock" class="settings-section hidden">
       <h2>Ad blocking</h2>
-      <label><input type="checkbox" id="adBlockEnabled" /> Block ads and trackers</label>
+      <label><input type="checkbox" id="adBlockEnabled" /> <span id="adBlockLabel">Block ads and trackers</span></label>
       <label><input type="checkbox" id="cosmeticFilteringEnabled" /> Hide leftover ad containers (cosmetic filtering)</label>
       <label><input type="checkbox" id="youtubeAdSkipEnabled" /> Skip in-player YouTube video ads (experimental)</label>
       <p class="hint">YouTube ad skipping may stop working when YouTube changes its player.</p>
@@ -91,7 +91,7 @@
 
     <section id="permissions" class="settings-section hidden">
       <h2>Permissions</h2>
-      <p class="hint">Remembered per-site decisions. Removing one means the site will be asked again next time.</p>
+      <p class="hint" id="permissionsHint">Remembered per-site decisions. Removing one means the site will be asked again next time.</p>
       <table id="permissionsTable">
         <thead><tr><th>Site</th><th>Permission</th><th>Decision</th><th></th></tr></thead>
         <tbody></tbody>

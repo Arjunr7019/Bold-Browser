@@ -1,9 +1,10 @@
 use std::{path::PathBuf, sync::RwLock, time::Duration};
 
+#[cfg(any(windows, test))]
+use adblock::request::Request;
 use adblock::{
     Engine,
     lists::{FilterSet, ParseOptions},
-    request::Request,
 };
 use url::Url;
 
@@ -49,6 +50,7 @@ impl Filters {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub fn blocked(&self, target: &str, source: &str, kind: &str, method: &str) -> bool {
         Request::new(target, source, kind, method).is_ok_and(|request| {
             self.engine
@@ -209,6 +211,28 @@ pub fn styling(
     }})();"#
     )
 }
+
+#[derive(Default, serde::Deserialize)]
+pub struct CosmeticIdentifiers {
+    pub classes: Vec<String>,
+    pub ids: Vec<String>,
+}
+
+pub const COSMETIC_IDENTIFIERS: &str = r#"(() => {
+    const classes = new Set();
+    const ids = new Set();
+    const nodes = document.querySelectorAll('[id], [class]');
+    for (let index = 0; index < Math.min(nodes.length, 3500); index++) {
+        const node = nodes[index];
+        if (node.id && node.id.length < 128) ids.add(node.id);
+        for (const name of node.classList) {
+            if (name.length < 128) classes.add(name);
+            if (classes.size >= 2500) break;
+        }
+        if (classes.size >= 2500) break;
+    }
+    return { classes: [...classes], ids: [...ids] };
+})()"#;
 
 #[cfg(test)]
 mod tests {

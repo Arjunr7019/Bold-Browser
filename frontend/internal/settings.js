@@ -147,4 +147,14 @@ async function loadPermissions() {
 }
 
 loadSettings();
-loadPermissions();
+window.boldInternal.getAppInfo().then((info) => {
+  if (info.platform === 'windows') {
+    return loadPermissions();
+  }
+  document.getElementById('adBlockLabel').textContent = 'Enable Shields page filters';
+  document.getElementById('permissionsHint').textContent = 'WebKit manages site permissions on this platform.';
+  document.getElementById('permissionsTable').hidden = true;
+  if (info.platform === 'macos') {
+    document.querySelector('[data-section="advanced"]').hidden = true;
+  }
+});

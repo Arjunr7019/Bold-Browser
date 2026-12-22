@@ -23,8 +23,11 @@ use windows_core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
 use crate::{
     browser::{self, Download, string},
+    filters::{COSMETIC_IDENTIFIERS, CosmeticIdentifiers},
     model,
 };
+
+pub const NAME: &str = "Microsoft Edge WebView2";
 
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain(Some(0)).collect()
@@ -145,31 +148,10 @@ pub async fn clear_data(view: &Webview, cache: bool, cookies: bool) -> Result<()
     .await
 }
 
-#[derive(Default, serde::Deserialize)]
-pub struct CosmeticIdentifiers {
-    pub classes: Vec<String>,
-    pub ids: Vec<String>,
-}
-
 pub async fn cosmetic_identifiers(view: &Webview) -> CosmeticIdentifiers {
-    const SCRIPT: &str = r#"(() => {
-        const classes = new Set();
-        const ids = new Set();
-        const nodes = document.querySelectorAll('[id], [class]');
-        for (let index = 0; index < Math.min(nodes.length, 3500); index++) {
-            const node = nodes[index];
-            if (node.id && node.id.length < 128) ids.add(node.id);
-            for (const name of node.classList) {
-                if (name.length < 128) classes.add(name);
-                if (classes.size >= 2500) break;
-            }
-            if (classes.size >= 2500) break;
-        }
-        return { classes: [...classes], ids: [...ids] };
-    })()"#;
     call(view, |core, reply| unsafe {
         core.ExecuteScript(
-            PCWSTR(wide(SCRIPT).as_ptr()),
+            PCWSTR(wide(COSMETIC_IDENTIFIERS).as_ptr()),
             &ExecuteScriptCompletedHandler::create(Box::new(move |status, result| {
                 reply.send(status.map(|()| {
                     serde_json::from_str::<CosmeticIdentifiers>(&result).unwrap_or_default()

@@ -1,13 +1,13 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-#[cfg(not(target_os = "windows"))]
-compile_error!("Bold Browser's Tauri edition currently targets Windows with WebView2");
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod browser;
+#[cfg(windows)]
 mod extensions;
 mod filters;
 mod model;
-mod webview2;
+#[cfg_attr(windows, path = "webview2.rs")]
+#[cfg_attr(not(windows), path = "webkit.rs")]
+mod web_engine;
 
 fn main() {
     browser::run();

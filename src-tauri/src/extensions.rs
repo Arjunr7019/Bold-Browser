@@ -18,7 +18,7 @@ use windows_core::{BOOL, Interface, PCWSTR, PWSTR};
 use crate::{
     browser::{next_id, profile_view, string},
     model,
-    webview2::{self, wide},
+    web_engine::{self as webview2, wide},
 };
 
 #[derive(Clone, Default, Deserialize, Serialize)]

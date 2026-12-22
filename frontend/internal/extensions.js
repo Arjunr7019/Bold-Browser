@@ -92,8 +92,16 @@ function renderExtension(ext) {
 }
 
 async function loadExtensions() {
-  const settings = await window.boldInternal.getSettings();
+  const [settings, info] = await Promise.all([
+    window.boldInternal.getSettings(),
+    window.boldInternal.getAppInfo(),
+  ]);
   document.documentElement.setAttribute('data-theme', settings.theme === 'dark' ? 'dark' : 'light');
+  if (!info.extensionsSupported) {
+    btnAddUnpacked.hidden = true;
+    document.getElementById('extensionsDescription').textContent = 'Unpacked extensions are available on Windows.';
+    return;
+  }
 
   const extensions = await window.boldInternal.getExtensions();
   extList.innerHTML = '';

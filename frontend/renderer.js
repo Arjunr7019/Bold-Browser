@@ -287,8 +287,9 @@ async function refreshShieldsIfOpen() {
   shieldsHost.textContent = state.host || '(no site)';
   chkSiteEnabled.checked = state.siteEnabled;
   chkSiteEnabled.disabled = !state.host || !state.enabled;
-  shieldsStats.textContent =
-    `Blocked on this site: ${state.blockedOnSite} · Total this session: ${state.totalBlocked}`;
+  shieldsStats.textContent = state.networkFiltering
+    ? `Blocked on this site: ${state.blockedOnSite} · Total this session: ${state.totalBlocked}`
+    : 'Page filtering is available in WebKit. Network filtering is available on Windows.';
 }
 
 chkSiteEnabled.addEventListener('change', async () => {
