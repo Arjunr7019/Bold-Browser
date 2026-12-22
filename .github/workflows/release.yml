@@ -1,145 +1,160 @@
-name: Build and release installers
+name: Build and release Bold Browser
 
 on:
   push:
     branches:
       - '**'
-  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build ${{ matrix.platform }} (${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: windows
-            os: windows-latest
-            arch: x64
-            script: dist:win
-            artifacts: dist/*.exe
-          - platform: linux
-            os: ubuntu-24.04
-            arch: x64
-            script: dist:linux
-            artifacts: |
-              dist/*.deb
-              dist/*.AppImage
-          - platform: mac
-            os: macos-15-intel
-            arch: x64
-            script: dist:mac
-            artifacts: dist/*.pkg
-          - platform: mac
-            os: macos-15
-            arch: arm64
-            script: dist:mac
-            artifacts: dist/*.pkg
-    env:
-      # Build unsigned installers until signing certificates are configured.
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          - platform: windows-x64
+            runner: windows-latest
+            bundles: nsis,msi
+            formats: nsis:exe msi:msi
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            bundles: deb,appimage
+            formats: deb:deb appimage:AppImage
+          - platform: macos-universal
+            runner: macos-15
+            target: universal-apple-darwin
+            bundles: dmg
+            formats: dmg:dmg
     steps:
-      - name: Check out the pushed commit
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version: 24
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
 
-      - name: Run unit tests
-        run: npm test
-
-      - name: Configure Electron sandbox on Linux
+      - name: Install Linux system dependencies
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          # The npm archive cannot preserve the root ownership required by Chromium.
-          sudo chown root:root node_modules/electron/dist/chrome-sandbox
-          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
 
-      - name: Verify Electron GPU startup preferences
-        shell: bash
-        run: |
-          for mode in off on default; do
-            if [[ "$RUNNER_OS" == "Linux" ]]; then
-              xvfb-run -a npm run test:startup:electron -- --hardware-acceleration="$mode"
-            else
-              npm run test:startup:electron -- --hardware-acceleration="$mode"
-            fi
-          done
+      - run: npm ci
+      - run: npm test
 
       - name: Build installers
-        run: npm run ${{ matrix.script }} -- --${{ matrix.arch }} --publish never
+        shell: bash
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          args=(--ci --bundles "$BUNDLES")
+          if [[ -n "$TARGET" ]]; then
+            args+=(--target "$TARGET")
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export APPIMAGE_EXTRACT_AND_RUN=1
+          fi
+          npm run build -- "${args[@]}" -- --locked
 
-      - name: Save installers for the release
-        uses: actions/upload-artifact@v7
+      - name: Prepare release filenames
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          FORMATS: ${{ matrix.formats }}
+        run: |
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          bundle_dir="src-tauri/target/${TARGET:+$TARGET/}release/bundle"
+          mkdir -p release-assets
+          shopt -s nullglob
+          for format in $FORMATS; do
+            directory=${format%:*}
+            extension=${format#*:}
+            files=("$bundle_dir/$directory"/*."$extension")
+            if [[ ${#files[@]} != 1 || ! -s "${files[0]:-}" ]]; then
+              echo "Expected one non-empty .$extension installer in $bundle_dir/$directory" >&2
+              exit 1
+            fi
+            cp "${files[0]}" "release-assets/bold-browser-$version.$extension"
+          done
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
-          path: ${{ matrix.artifacts }}
+          name: installers-${{ matrix.platform }}
+          path: release-assets/*
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
 
   release:
     name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: release-${{ github.sha }}
     steps:
-      - name: Check out release metadata
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Download all installers
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
           pattern: installers-*
           merge-multiple: true
           path: release-assets
 
-      - name: Check installers and generate checksums
-        shell: bash
-        run: |
-          for installer in release-assets/*.exe release-assets/*.deb release-assets/*.AppImage release-assets/*-mac-x64.pkg release-assets/*-mac-arm64.pkg; do
-            if [[ ! -s "$installer" ]]; then
-              echo "Missing or empty installer: $installer" >&2
-              exit 1
-            fi
-          done
-          cd release-assets
-          sha256sum *.exe *.deb *.AppImage *.pkg > SHA256SUMS.txt
-
-      - name: Publish installers in Releases
+      - name: Publish release after verifying all installers
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          tag="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
-          {
-            printf 'Automated build of Bold Browser %s.\n\n## What changed\n\n' "$version"
-            git show --no-patch --format='%s%n%n%b' "$GITHUB_SHA"
-            printf '\n## Build details\n\nCommit: %s\nBranch: %s\nBuild log: %s/%s/actions/runs/%s\n\nDownloads:\n- Windows x64: .exe installer\n- Linux x64: .deb and AppImage\n- macOS Intel: mac-x64.pkg\n- macOS Apple silicon: mac-arm64.pkg\n\nThese installers are unsigned and the macOS packages are not notarized.\nSHA256SUMS.txt contains the SHA-256 checksums for all installers.\n' \
-              "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-          } > release-notes.md
-          gh release create "$tag" release-assets/* \
-            --target "$GITHUB_SHA" \
-            --title "Bold Browser ${version} - build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes-file release-notes.md \
-            --latest
+          version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
+          tag="v$version-${GITHUB_SHA:0:12}"
+          files=(
+            "bold-browser-$version.exe"
+            "bold-browser-$version.msi"
+            "bold-browser-$version.deb"
+            "bold-browser-$version.AppImage"
+            "bold-browser-$version.dmg"
+          )
+          for file in "${files[@]}"; do
+            if [[ ! -s "release-assets/$file" ]]; then
+              echo "Missing or empty release asset: $file" >&2
+              exit 1
+            fi
+          done
+          git log -1 --format=%B "$GITHUB_SHA" > release-notes.md
+          release_status=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null) || release_status=missing
+          if [[ "$release_status" == false ]]; then
+            exit 0
+          fi
+          if [[ "$release_status" == missing ]]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "Bold Browser $version (${GITHUB_SHA:0:12})" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" "${files[@]/#/release-assets/}" --clobber
+          gh release edit "$tag" --draft=false

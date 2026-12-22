@@ -1,7 +1,6 @@
 node_modules/
 dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+.migration-source/
 *.log
-build/adblock-rust-source/
-build/adblock-setup/
-build/npm-cache/
-build/adblock-smoke/

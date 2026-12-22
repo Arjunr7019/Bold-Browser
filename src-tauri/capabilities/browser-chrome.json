@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "browser-chrome",
+  "description": "Only the local browser toolbar and its bundled internal pages can control the browser.",
+  "webviews": ["chrome-*"],
+  "permissions": ["allow-browser", "core:event:allow-listen", "core:event:allow-unlisten"]
+}

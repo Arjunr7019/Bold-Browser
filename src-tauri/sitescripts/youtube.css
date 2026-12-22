@@ -1,0 +1,5 @@
+#masthead-ad, ytd-ad-slot-renderer, ytd-display-ad-renderer,
+ytd-promoted-sparkles-web-renderer, ytm-companion-ad-renderer,
+#related #player-ads, .ytp-ad-overlay-container, .ytp-ad-text-overlay {
+  display: none !important;
+}

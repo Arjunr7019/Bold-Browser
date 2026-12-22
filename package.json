@@ -1,119 +1,15 @@
 {
   "name": "bold-browser",
   "version": "1.2.1",
-  "description": "A Chromium-based desktop browser with built-in ad blocking, built on Electron.",
-  "homepage": "https://github.com/Arjunr7019/Bold-Browser",
-  "main": "src/main/bootstrap.js",
-  "author": "Bold Browser project",
-  "license": "UNLICENSED",
   "private": true,
-  "engines": {
-    "node": ">=24.22.1"
-  },
   "scripts": {
-    "start": "node scripts/run-electron.js .",
-    "dev": "node scripts/run-electron.js . --dev",
-    "postinstall": "node scripts/postinstall.js",
-    "build:adblock": "node scripts/build-adblock.js",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder",
-    "dist:win": "electron-builder --win",
-    "dist:linux": "electron-builder --linux",
-    "dist:mac": "electron-builder --mac",
-    "test": "node --test test/*.test.js",
-    "test:startup:electron": "node scripts/run-electron.js scripts/startup-smoke.js",
-    "test:adblock:electron": "node scripts/run-electron.js scripts/adblock-smoke.js",
-    "test:cosmetics:electron": "node scripts/run-electron.js scripts/cosmetic-toggle-smoke.js",
-    "test:youtube:electron": "node scripts/run-electron.js scripts/youtube-smoke.js",
-    "test:runtime:electron": "node scripts/run-electron.js scripts/runtime-smoke.js",
-    "test:javascript:electron": "node scripts/run-electron.js scripts/javascript-smoke.js",
-    "test:windows:electron": "node scripts/run-electron.js scripts/window-lifecycle-smoke.js",
-    "test:panels:electron": "node scripts/run-electron.js scripts/panels-smoke.js",
-    "test:internal:electron": "node scripts/run-electron.js scripts/internal-navigation-smoke.js",
-    "test:shortcuts:electron": "node scripts/run-electron.js scripts/shortcuts-smoke.js",
-    "test:context-menu:electron": "node scripts/run-electron.js scripts/context-menu-smoke.js",
-    "test:creation:electron": "node scripts/run-electron.js scripts/creation-ipc-smoke.js",
-    "test:browsing-data:electron": "node scripts/run-electron.js scripts/browsing-data-smoke.js",
-    "test:filter-coverage:electron": "node scripts/run-electron.js scripts/filter-coverage-smoke.js",
-    "test:theme:electron": "node scripts/run-electron.js scripts/theme-smoke.js",
-    "test:startup-theme:electron": "node scripts/run-electron.js scripts/startup-theme-smoke.js",
-    "test:history-theme:electron": "node scripts/run-electron.js scripts/history-theme-smoke.js",
-    "test:navigation-error:electron": "node scripts/run-electron.js scripts/navigation-error-smoke.js",
-    "test:session:electron": "node scripts/run-electron.js scripts/session-restore-smoke.js",
-    "test:settings:electron": "node scripts/run-electron.js scripts/settings-smoke.js",
-    "test:extensions:electron": "node scripts/run-electron.js scripts/extension-startup-smoke.js",
-    "test:facebook:electron": "node scripts/run-electron.js scripts/facebook-filter-smoke.js"
+    "start": "cargo run --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol",
+    "dev": "tauri dev --no-dev-server --features custom-protocol",
+    "build": "tauri build",
+    "test": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
+    "test:desktop": "node scripts/desktop-smoke.mjs"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.6.0",
-    "electron": "^45.2.1",
-    "electron-builder": "^24.13.3"
-  },
-  "dependencies": {
-    "@ghostery/adblocker": "2.18.2"
-  },
-  "optionalDependencies": {
-    "adblock-rs": "file:vendor/adblock-rs-0.13.3.tgz"
-  },
-  "build": {
-    "appId": "com.boldbrowser.app",
-    "productName": "Bold Browser",
-    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "src/**/*",
-      "resources/**/*",
-      "node_modules/**/*",
-      "vendor/*.tgz",
-      "THIRD_PARTY_NOTICES.txt",
-      "package.json"
-    ],
-    "asarUnpack": [
-      "node_modules/adblock-rs/**/*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "resources/icons/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
-    },
-    "linux": {
-      "maintainer": "Bold Browser project",
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "resources/icons/icon.png",
-      "category": "Network;WebBrowser;"
-    },
-    "mac": {
-      "target": "pkg",
-      "icon": "resources/icons/icon.png",
-      "category": "public.app-category.productivity"
-    }
+    "@tauri-apps/cli": "^2.0.0"
   }
 }

@@ -1,39 +1,16 @@
-THIRD-PARTY NOTICES
+Bold Browser uses Tauri (Apache-2.0 or MIT), Microsoft Edge WebView2,
+and adblock-rust (MPL-2.0).
 
-adblock-rust / adblock-rs 0.13.3
-Source: https://github.com/brave/adblock-rust
-License: Mozilla Public License 2.0 (MPL-2.0)
-The unmodified source package from the supplied archive, including LICENSE,
-is redistributed at vendor/adblock-rs-0.13.3.tgz.
-The native addon is an optional runtime dependency.
+Tauri source: https://github.com/tauri-apps/tauri
+WebView2 documentation: https://learn.microsoft.com/microsoft-edge/webview2/
+adblock-rust source and license: https://github.com/brave/adblock-rust
 
-Ghostery adblocker 2.18.2
-Copyright (c) 2017-present Ghostery GmbH.
-Source: https://github.com/ghostery/adblocker
-License: Mozilla Public License 2.0 (MPL-2.0)
-Installed as @ghostery/adblocker; its license is included in its npm package.
-
-EasyList and EasyPrivacy
-Attribution: The EasyList authors (https://easylist.to/).
-Source: https://github.com/easylist/easylist
-Snapshots: version 202609012039,
-commit 00cb5769c58e9993e9ccd41ea8a4249022b276ef.
-Unmodified copies from the supplied adblock-rust archive are distributed in
-resources/filterlists. Runtime updates come from https://easylist.to/easylist/.
-Used under Creative Commons Attribution-ShareAlike 3.0 Unported:
-https://creativecommons.org/licenses/by-sa/3.0/
+EasyList and EasyPrivacy are attributed to the EasyList authors:
+https://github.com/easylist/easylist
+The original snapshots retain their headers and attribution.
+License: https://creativecommons.org/licenses/by-sa/3.0/
 License statement: https://easylist.to/pages/licence.html
-Original list headers and attribution are retained.
 
-Electron, Chromium and Node.js
-This product uses Electron, which bundles Chromium and Node.js.
-Include their license files and notices supplied by Electron in distributions.
-Other runtime npm packages retain their respective LICENSE files in node_modules.
-
-Project-authored filter and site scripts
-The small starter network/cosmetic lists are handwritten project files.
-src/main/sitescripts/youtubeAdSkip.js is a project-authored implementation.
-The user's original reference for that feature was:
+The starter lists and bundled site scripts come from the original Bold
+Browser project. Its YouTube script credits:
 https://github.com/antonlam/youtube-adblock-javascript (MIT).
-
-Release packaging must retain upstream license files and notices.

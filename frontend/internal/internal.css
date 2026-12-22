@@ -1,0 +1,123 @@
+:root {
+  color-scheme: light;
+  --bg-page: #fafafa;
+  --bg-nav: #eef0f4;
+  --bg-nav-active: #ffffff;
+  --bg-input: #ffffff;
+  --border: #cccccc;
+  --border-light: #e0e0e0;
+  --text: #222222;
+  --text-nav: #333333;
+  --text-muted: #666666;
+  --accent: #6b46c1;
+  --error: #b42318;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #1e1f22;
+  --bg-nav: #26272b;
+  --bg-nav-active: #2f3035;
+  --bg-input: #303136;
+  --border: #45464b;
+  --border-light: #3a3b3f;
+  --text: #e8e8ea;
+  --text-nav: #d5d5d8;
+  --text-muted: #a0a0a5;
+  --accent: #9b7fe0;
+  --error: #ffb4ab;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg-page);
+}
+body { display: flex; min-height: 100vh; }
+
+#sectionNav {
+  width: 190px;
+  flex-shrink: 0;
+  background: var(--bg-nav);
+  padding: 16px 0;
+  display: flex;
+  flex-direction: column;
+}
+#sectionNav button {
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 10px 18px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text-nav);
+}
+#sectionNav button:hover { background: var(--bg-nav-active); }
+#sectionNav button.active { background: var(--bg-nav-active); font-weight: 600; border-left: 3px solid var(--accent); }
+
+main {
+  flex: 1;
+  padding: 32px 40px;
+  max-width: 640px;
+}
+
+.settings-section.hidden { display: none; }
+
+h2 { margin-top: 0; }
+h3 { margin-bottom: 6px; }
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 14px 0;
+  font-size: 13px;
+  max-width: 480px;
+}
+label:has(input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+input[type="text"], select {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 13px;
+}
+
+button {
+  margin-top: 10px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  cursor: pointer;
+}
+button:hover { background: var(--bg-nav-active); }
+
+.hint { color: var(--text-muted); font-size: 12px; max-width: 480px; }
+
+.setting-error { color: var(--error); font-size: 13px; max-width: 480px; overflow-wrap: anywhere; }
+input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--error); }
+
+table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 12px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-light); }
+.activity main { width: min(900px, 100%); margin: 0 auto; }
+.activity ul { padding: 0; }
+.activity li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.activity li span { flex: 1 1 300px; }
