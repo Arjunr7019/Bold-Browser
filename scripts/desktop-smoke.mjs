@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const profile = await mkdtemp(join(tmpdir(), 'bold-tauri-smoke-'));
+const favicon = await readFile(new URL('../frontend/assets/logo-mark.png', import.meta.url));
 const requests = [];
 const probeFixture = createServer((request, response) => {
   requests.push(request.url);
@@ -17,6 +18,14 @@ const probeFixture = createServer((request, response) => {
 });
 const fixture = createServer((request, response) => {
   requests.push(request.url);
+  if (request.url === '/tab-icon.png') {
+    response.writeHead(200, { 'Content-Type': 'image/png' }).end(favicon);
+    return;
+  }
+  if (request.url === '/favicon.ico') {
+    response.writeHead(404).end();
+    return;
+  }
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (request.url === '/bold-block-fixture.js' || request.url === '/bold-allow-fixture.js') {
     response.setHeader('Content-Type', 'application/javascript');
@@ -64,7 +73,8 @@ const fixture = createServer((request, response) => {
     response.setHeader('Set-Cookie', 'bold_test=normal; Path=/; SameSite=Lax');
   }
   const title = request.url === '/cookie' ? (request.headers.cookie || 'empty') : request.url;
-  response.end(`<!doctype html><title>${title}</title><h1>Bold Browser fixture</h1>`);
+  const iconLink = request.url === '/one' ? '<link rel="icon" href="/tab-icon.png">' : '';
+  response.end(`<!doctype html><title>${title}</title>${iconLink}<h1>Bold Browser fixture</h1>`);
 });
 const portProbe = createSocketServer();
 const launchMode = process.argv[2];
@@ -184,11 +194,15 @@ try {
   };
   await until(async () => (await active())?.title === '/one', 'the native page title');
   await until(() => evaluate("document.querySelector('#addressBar').value.endsWith('/one')"), 'the toolbar address');
+  const activeFavicon = () => evaluate("document.querySelector('.tab.active .tab-favicon')?.naturalWidth ?? null");
+  await until(() => activeFavicon(), 'the rendered tab favicon');
   const startingTab = await active();
   await action('nav:navigate', { id: startingTab.id, url: `${origin}/two` });
   await until(async () => (await active())?.title === '/two', 'address-bar navigation');
+  await until(async () => (await activeFavicon()) === null, 'the previous favicon to clear');
   await action('nav:back', { id: startingTab.id });
   await until(async () => (await active())?.title === '/one', 'back navigation');
+  await until(() => activeFavicon(), 'the restored tab favicon');
   await action('nav:forward', { id: startingTab.id });
   await until(async () => (await active())?.title === '/two', 'forward navigation');
 
@@ -294,7 +308,7 @@ try {
   const data = JSON.parse(await readFile(join(profile, 'profile.json'), 'utf8'));
   assert.equal(data.settings.theme, 'dark');
   assert.equal(data.bookmarks[0].title, 'Fixture two');
-  console.log('Passed desktop smoke test for navigation, tabs, Settings, Shields, downloads, permissions, extensions, and private profiles.');
+  console.log('Passed desktop smoke test for navigation, tab favicons, Settings, Shields, downloads, permissions, extensions, and private profiles.');
 } catch (error) {
   console.error(log.trim());
   throw error;

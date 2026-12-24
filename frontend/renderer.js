@@ -100,6 +100,15 @@ function render(state) {
     el.setAttribute('role', 'tab');
     el.setAttribute('aria-selected', String(tab.id === state.activeId));
 
+    if (tab.favicon) {
+      const favicon = document.createElement('img');
+      favicon.className = 'tab-favicon';
+      favicon.alt = '';
+      favicon.draggable = false;
+      favicon.src = tab.favicon;
+      el.appendChild(favicon);
+    }
+
     const titleEl = document.createElement('span');
     titleEl.className = 'title';
     const displayName = tab.page && tab.page !== 'blank' ? tab.page[0].toUpperCase() + tab.page.slice(1) : '';
