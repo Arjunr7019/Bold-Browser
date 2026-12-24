@@ -2,6 +2,7 @@
   "name": "bold-browser",
   "version": "2.1.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "cargo run --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol",
     "dev": "tauri dev --no-dev-server --features custom-protocol",

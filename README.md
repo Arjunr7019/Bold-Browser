@@ -42,4 +42,6 @@ The Tauri edition saves its browser profile in the application's local data dire
 
 Network-level Shields filtering, Bold's permission prompts, and unpacked extensions use WebView2 on Windows. Linux and macOS support cosmetic Shields filtering and use WebKit's site permission behavior. On macOS, muting a tab suspends media playback.
 
-See [third-party notices](THIRD_PARTY_NOTICES.txt) for filter and dependency attribution.
+## License
+
+Bold Browser is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.txt) for filter and dependency attribution.
