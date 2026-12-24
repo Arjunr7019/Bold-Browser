@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::oneshot;
@@ -269,8 +270,23 @@ fn install_navigation(
     id: u64,
 ) -> windows_core::Result<()> {
     let navigation_id = Rc::new(Cell::new(0));
+    let favicon_revision = Rc::new(Cell::new(0));
     unsafe {
+        if let Ok(favicons) = core.cast::<ICoreWebView2_15>() {
+            let (handle, window, revision) = (app.clone(), label.clone(), favicon_revision.clone());
+            let _ = favicons.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(sender) = sender {
+                        request_favicon(&sender, &handle, &window, id, &revision);
+                    }
+                    Ok(())
+                })),
+                &mut 0,
+            );
+        }
+
         let (handle, window, latest) = (app.clone(), label.clone(), navigation_id.clone());
+        let revision = favicon_revision.clone();
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let (Some(_), Some(args)) = (sender, args) else {
@@ -285,6 +301,7 @@ fn install_navigation(
                 let mut navigation = 0;
                 args.NavigationId(&mut navigation)?;
                 latest.set(navigation);
+                revision.set(revision.get() + 1);
                 if let Some(upgraded) =
                     browser::navigation_started(&handle, &window, id, url, redirect.as_bool())
                 {
@@ -320,6 +337,7 @@ fn install_navigation(
                 args.IsSuccess(&mut success)?;
                 if success.as_bool() {
                     notify_location(&sender, &handle, &window, id, false)?;
+                    request_favicon(&sender, &handle, &window, id, &favicon_revision);
                 } else {
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     args.WebErrorStatus(&mut status)?;
@@ -391,6 +409,74 @@ fn install_navigation(
                 &mut 0,
             )
     }
+}
+
+fn request_favicon(
+    core: &ICoreWebView2,
+    app: &AppHandle,
+    label: &str,
+    id: u64,
+    revision: &Rc<Cell<u64>>,
+) {
+    let Ok(favicons) = core.cast::<ICoreWebView2_15>() else {
+        return;
+    };
+    let request = revision.get() + 1;
+    revision.set(request);
+    let Some(url) = string_from(|value| unsafe { core.Source(value) })
+        .ok()
+        .and_then(|uri| model::web_url(&uri))
+    else {
+        return;
+    };
+    // GetFavicon can still return the previous page's image when the current URI is empty.
+    if string_from(|value| unsafe { favicons.FaviconUri(value) }).is_ok_and(|uri| uri.is_empty()) {
+        browser::favicon_changed(app, label, id, &url, None);
+        return;
+    }
+    let (core, app, label, revision) = (
+        core.clone(),
+        app.clone(),
+        label.to_owned(),
+        revision.clone(),
+    );
+    let handler = GetFaviconCompletedHandler::create(Box::new(move |status, stream| {
+        if request == revision.get()
+            && let Some(url) = model::web_url(&string_from(|value| unsafe { core.Source(value) })?)
+        {
+            let favicon = status.ok().and_then(|()| stream.and_then(favicon_data_url));
+            browser::favicon_changed(&app, &label, id, &url, favicon);
+        }
+        Ok(())
+    }));
+    let _ = unsafe { favicons.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &handler) };
+}
+
+fn favicon_data_url(stream: IStream) -> Option<String> {
+    const MAX_ICON_BYTES: usize = 256 * 1024;
+    let mut png = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let mut read = 0;
+        unsafe {
+            stream.Read(
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                Some(&mut read),
+            )
+        }
+        .ok()
+        .ok()?;
+        let read = read as usize;
+        if png.len() + read > MAX_ICON_BYTES {
+            return None;
+        }
+        png.extend_from_slice(&buffer[..read]);
+        if read < buffer.len() {
+            break;
+        }
+    }
+    (!png.is_empty()).then(|| format!("data:image/png;base64,{}", STANDARD.encode(png)))
 }
 
 fn notify_location(

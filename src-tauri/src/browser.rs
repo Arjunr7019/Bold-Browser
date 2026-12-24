@@ -32,6 +32,7 @@ struct Tab {
     id: u64,
     label: String,
     title: String,
+    favicon: Option<String>,
     entries: Vec<Url>,
     index: usize,
     pinned: bool,
@@ -69,7 +70,7 @@ impl Tab {
             "id": self.id, "url": self.url(), "title": self.title, "loading": self.loading,
             "pinned": self.pinned, "muted": self.muted, "canGoBack": self.index > 0,
             "canGoForward": self.index + 1 < self.entries.len(),
-            "page": model::internal_page(self.url()), "error": self.error
+            "page": model::internal_page(self.url()), "error": self.error, "favicon": self.favicon
         })
     }
 }
@@ -449,6 +450,7 @@ fn add_tab(app: &AppHandle, label: &str, saved: SavedTab, activate: bool) -> Res
             id,
             label: format!("site-{id}"),
             title: String::new(),
+            favicon: None,
             entries: vec![url],
             index: 0,
             pinned: saved.pinned,
@@ -660,6 +662,7 @@ fn load(app: &AppHandle, label: &str, id: u64, url: Url, reload: bool) -> Result
         #[cfg(windows)]
         let script_changed = false;
         tab.error = None;
+        tab.favicon = None;
         tab.loading = model::internal_page(&url).is_none();
         tab.pending = tab.loading;
         if !reload {
@@ -829,6 +832,7 @@ pub fn navigation_started(
         tab.pending = upgraded.is_some();
         tab.loading = true;
         tab.error = None;
+        tab.favicon = None;
     }
     #[cfg(windows)]
     web_engine::cancel_permissions(app, label, Some(id));
@@ -906,6 +910,26 @@ pub fn title_changed(app: &AppHandle, label: &str, id: u64, title: String) {
     tabs_updated(app, label);
 }
 
+#[cfg(windows)]
+pub fn favicon_changed(app: &AppHandle, label: &str, id: u64, url: &Url, favicon: Option<String>) {
+    {
+        let browser = app.state::<Browser>();
+        let mut data = browser.lock();
+        let Some(tab) = data
+            .windows
+            .get_mut(label)
+            .and_then(|entry| entry.tab_mut(id))
+        else {
+            return;
+        };
+        if tab.url() != url || tab.pending || tab.error.is_some() || tab.favicon == favicon {
+            return;
+        }
+        tab.favicon = favicon;
+    }
+    tabs_updated(app, label);
+}
+
 pub fn navigation_failed(app: &AppHandle, label: &str, id: u64, message: String) {
     if let Some(tab) = app
         .state::<Browser>()
@@ -916,6 +940,7 @@ pub fn navigation_failed(app: &AppHandle, label: &str, id: u64, message: String)
         && model::internal_page(tab.url()).is_none()
     {
         tab.error = Some(message);
+        tab.favicon = None;
         tab.pending = false;
         tab.loading = false;
     }
