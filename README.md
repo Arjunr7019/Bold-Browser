@@ -15,7 +15,7 @@ npm run build
 
 `npm run build` produces installers for the host platform in `src-tauri/target/release/bundle`. GitHub Actions tests and packages Windows x64, Linux x64, and universal macOS builds on branch pushes and pull requests to `main`.
 
-After a push to `main`, GitHub publishes a release once every installer passes the build. The release description uses the commit message at the tip of `main`. Installers use the filename `bold-browser-<version>.<extension>`, such as `bold-browser-2.0.1.dmg`. The Windows installers are unsigned, and the macOS disk image contains an ad-hoc signed app without Apple notarization.
+After a push to `main`, GitHub publishes a release once every installer passes the build. The release description uses the commit message at the tip of `main`. Installers use the filename `bold-browser-<version>.<extension>`, such as `bold-browser-2.1.0.dmg`. The Windows installers are unsigned, and the macOS disk image contains an ad-hoc signed app without Apple notarization.
 
 The Windows desktop smoke test exercises a debug build against a local fixture server using a temporary browsing profile.
 

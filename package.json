@@ -1,6 +1,6 @@
 {
   "name": "bold-browser",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
   "scripts": {
     "start": "cargo run --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol",
